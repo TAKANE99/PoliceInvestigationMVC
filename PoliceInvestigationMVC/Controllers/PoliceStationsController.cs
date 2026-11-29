@@ -4,8 +4,10 @@ using PoliceInvestigationMVC.Data;
 
 public class PoliceStationsController : Controller
 {
+    // Stores the database context to provide access to police officer records.
     private readonly ApplicationDbContext _context;
 
+    // Receives the database context through dependency injection.
     public PoliceStationsController(ApplicationDbContext context)
     {
         _context = context;

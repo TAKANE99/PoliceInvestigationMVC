@@ -1,3 +1,6 @@
 <Solution>
+  <Project Path="PoliceInvestigationMVC.API/PoliceInvestigationMVC.API.csproj" Id="54e36320-da4b-492b-b071-52edb9f8e2c0" />
+  <Project Path="PoliceInvestigationMVC.Data/PoliceInvestigationMVC.Data.csproj" Id="a5b99a0f-cc2d-4741-8737-82c5e7cff9f0" />
+  <Project Path="PoliceInvestigationMVC.Services/PoliceInvestigationMVC.Services.csproj" Id="bf308e1d-e666-47ce-97f9-61fa6f8f4001" />
   <Project Path="PoliceInvestigationMVC/PoliceInvestigationMVC.csproj" />
 </Solution>

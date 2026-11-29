@@ -1,14 +1,20 @@
 using Microsoft.EntityFrameworkCore;
 using PoliceInvestigationMVC.Data;
 using Microsoft.AspNetCore.Identity;
+using PoliceInvestigationMVC.Services.Interfaces;
+using PoliceInvestigationMVC.Services.Implementations;
 
 //Creates the application builder and loads configuration and services. 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.AddScoped<IInvestigationService, InvestigationService>();
+
 // Registers the database context and configures the application to use SQL Server.
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(
-        builder.Configuration.GetConnectionString("DefaultConnection")));
+        builder.Configuration.GetConnectionString("DefaultConnection"),
+        sqlOptions =>
+            sqlOptions.MigrationsAssembly("PoliceInvestigationMVC")));
 
 // Registers MVC controllers, views and Razor Pages services.
 builder.Services.AddControllersWithViews();

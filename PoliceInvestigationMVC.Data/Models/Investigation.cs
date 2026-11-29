@@ -32,6 +32,9 @@ namespace PoliceInvestigationMVC.Models
 
         public bool IsReviewed { get; set; } = false;
 
+        // Indicates whether the investigation has been soft-deleted.
+        public bool IsDeleted { get; set; } = false;
+
         [Required]
         [Display(Name = "Case Type")]
         public string CaseType { get; set; } = string.Empty;

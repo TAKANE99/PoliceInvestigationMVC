@@ -46,7 +46,6 @@ namespace PoliceInvestigationMVC.Controllers
             ViewBag.StationName = officer.Station?.Name;
             ViewBag.ContactNumber = officer.ContactNumber;
             ViewBag.Email = officer.Email;
-
             ViewBag.TotalCases = investigations.Count;
             ViewBag.OpenCases = investigations.Count(i => i.Status == "Open");
             ViewBag.ClosedCases = investigations.Count(i => i.Status == "Closed");

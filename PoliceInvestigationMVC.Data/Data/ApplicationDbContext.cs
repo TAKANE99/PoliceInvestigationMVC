@@ -19,7 +19,6 @@ namespace PoliceInvestigationMVC.Data
         public DbSet<PoliceOfficer> PoliceOfficers { get; set; }
         public DbSet<Investigation> Investigations { get; set; }
         public DbSet<InvestigationSuspect> InvestigationSuspects { get; set; }
-        // Stores progress updates recorded during investigations.
         public DbSet<InvestigationProgress> InvestigationProgressRecords { get; set; }
         public DbSet<Evidence> EvidenceRecords { get; set; }
         public DbSet<EvidenceFile> EvidenceFiles { get; set; }
@@ -38,6 +37,10 @@ namespace PoliceInvestigationMVC.Data
             modelBuilder.Entity<Investigation>()
                 .HasIndex(i => i.CaseNumber)
                 .IsUnique();
+
+            // Automatically exclude soft-deleted investigations from normal queries.
+            modelBuilder.Entity<Investigation>()
+                .HasQueryFilter(i => !i.IsDeleted);
 
             // Ensure every police officer has a unique service number.
             modelBuilder.Entity<PoliceOfficer>()

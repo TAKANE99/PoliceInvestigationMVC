@@ -6,6 +6,7 @@ using PoliceInvestigationMVC.Data;
 using PoliceInvestigationMVC.Exceptions;
 using PoliceInvestigationMVC.Models;
 using Microsoft.AspNetCore.Authorization;
+using PoliceInvestigationMVC.Services.Interfaces;
 using System;
 using System.Linq;
 
@@ -16,13 +17,17 @@ public class InvestigationsController : Controller
 {
     // Initializes the controller and provides access to the application database.
     private readonly ApplicationDbContext _context;
+    private readonly IInvestigationService _investigationService;
     private readonly string[] _crimeCategories = {
         "Theft", "Robbery","Assault","Murder","Fraud","Housebreaking",
         "Drug-related offence","Other" };
 
-    public InvestigationsController(ApplicationDbContext context)
+    public InvestigationsController(
+    ApplicationDbContext context,
+    IInvestigationService investigationService)
     {
         _context = context;
+        _investigationService = investigationService;
     }
 
     private async Task<PoliceOfficer?> GetLoggedInOfficerAsync()
@@ -39,32 +44,17 @@ public class InvestigationsController : Controller
             .FirstOrDefaultAsync(o => o.ApplicationUserId == userId);
     }
 
-    // Retrieves all investigations for Administrators
-    // and only assigned investigations for Police Officers.
+    // Retrieves investigations through the Service Layer.
     public async Task<IActionResult> Index(int? officerId)
     {
-        var investigations = _context.Investigations
-            .Include(i => i.InvestigatingOfficer)
-            .AsQueryable();
-
         // Administrators can view all investigations
         // or filter by a specific police officer.
         if (User.IsInRole("Administrator"))
         {
-            if (officerId.HasValue)
-            {
-                investigations = investigations.Where(i =>
-                    i.InvestigatingOfficerId == officerId.Value ||
-                    _context.InvestigationOfficers.Any(io =>
-                        io.InvestigationId == i.Id &&
-                        io.PoliceOfficerId == officerId.Value));
-            }
+            var investigations = await _investigationService
+                .GetForAdministratorAsync(officerId);
 
-            var result = await investigations
-                .OrderByDescending(i => i.DateCreated)
-                .ToListAsync();
-
-            return View(result);
+            return View(investigations);
         }
 
         // Identify the logged-in police officer.
@@ -77,17 +67,43 @@ public class InvestigationsController : Controller
 
         // Officers can only view cases assigned to them
         // or cases where they are investigation team members.
-        investigations = investigations.Where(i =>
-            i.InvestigatingOfficerId == officer.Id ||
-            _context.InvestigationOfficers.Any(io =>
-                io.InvestigationId == i.Id &&
-                io.PoliceOfficerId == officer.Id));
-
-        var officerInvestigations = await investigations
-            .OrderByDescending(i => i.DateCreated)
-            .ToListAsync();
+        var officerInvestigations = await _investigationService
+            .GetForOfficerAsync(officer.Id);
 
         return View(officerInvestigations);
+    }
+
+    [Authorize(Roles = "Administrator")]
+    public async Task<IActionResult> Archived()
+    {
+        var archivedInvestigations =
+            await _investigationService.GetArchivedAsync();
+
+        return View(archivedInvestigations);
+    }
+
+    [HttpPost]
+    [Authorize(Roles = "Administrator")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Restore(int? id)
+    {
+        if (id == null)
+        {
+            return NotFound();
+        }
+
+        bool restored = await _investigationService
+            .RestoreAsync(id.Value);
+
+        if (!restored)
+        {
+            return NotFound();
+        }
+
+        TempData["SuccessMessage"] =
+            "Investigation was successfully restored.";
+
+        return RedirectToAction(nameof(Archived));
     }
 
     // Retrieves investigation details.
@@ -100,12 +116,8 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        var investigation = await _context.Investigations
-            .Include(i => i.InvestigatingOfficer)
-            .Include(i => i.InvestigationOfficers)
-                .ThenInclude(io => io.PoliceOfficer)
-            .Include(i => i.InvestigationSuspects)
-            .FirstOrDefaultAsync(i => i.Id == id);
+        var investigation = await _investigationService
+            .GetByIdAsync(id.Value);
 
         if (investigation == null)
         {
@@ -207,35 +219,8 @@ public class InvestigationsController : Controller
 
         if (ModelState.IsValid)
         {
-            investigation.Status = "Open";
-            investigation.IsReviewed = false;
-            investigation.DateCreated = DateTime.Now;
-
-            // Save the investigation first to generate its database ID.
-            investigation.CaseNumber = $"TEMP-{Guid.NewGuid():N}";
-
-            _context.Investigations.Add(investigation);
-            await _context.SaveChangesAsync();
-
-            // Generate the final case number.
-            investigation.CaseNumber =
-                $"CAS-{DateTime.Now.Year}-{investigation.Id:D3}";
-
-            await _context.SaveChangesAsync();
-
-            // Save each additional officer against this investigation.
-            foreach (int officerId in teamOfficerIds)
-            {
-                _context.InvestigationOfficers.Add(new InvestigationOfficer
-                {
-                    InvestigationId = investigation.Id,
-                    PoliceOfficerId = officerId,
-                    TeamRole = "Team Member",
-                    AssignedDate = DateTime.Now
-                });
-            }
-
-            await _context.SaveChangesAsync();
+            investigation = await _investigationService
+                .CreateWithTeamAsync(investigation, teamOfficerIds);
 
             return RedirectToAction(nameof(Index));
         }
@@ -429,70 +414,15 @@ public class InvestigationsController : Controller
 
         if (ModelState.IsValid)
         {
-            try
+            bool updated = await _investigationService
+                .UpdateInvestigationWithTeamAsync(
+                    investigation,
+                    teamOfficerIds,
+                    isAdministrator);
+
+            if (!updated)
             {
-                // Update investigation information.
-                existingInvestigation.Complainant = investigation.Complainant;
-                existingInvestigation.CrimeCategory = investigation.CrimeCategory;
-                existingInvestigation.Title = investigation.Title;
-                existingInvestigation.Description = investigation.Description;
-                existingInvestigation.Status = investigation.Status;
-                existingInvestigation.CaseType = investigation.CaseType;
-                existingInvestigation.Priority = investigation.Priority;
-
-                // Case number and creation date remain unchanged.
-
-                if (isAdministrator)
-                {
-                    // Only Administrators can change officer assignments.
-                    existingInvestigation.InvestigatingOfficerId =
-                        investigation.InvestigatingOfficerId;
-
-                    existingInvestigation.IsReviewed =
-                        investigation.IsReviewed;
-
-                    var existingTeam = await _context.InvestigationOfficers
-                        .Where(io => io.InvestigationId == investigation.Id)
-                        .ToListAsync();
-
-                    var officersToRemove = existingTeam
-                        .Where(io =>
-                            !teamOfficerIds.Contains(io.PoliceOfficerId))
-                        .ToList();
-
-                    _context.InvestigationOfficers.RemoveRange(
-                        officersToRemove);
-
-                    var existingOfficerIds = existingTeam
-                        .Select(io => io.PoliceOfficerId)
-                        .ToHashSet();
-
-                    foreach (int officerId in teamOfficerIds)
-                    {
-                        if (!existingOfficerIds.Contains(officerId))
-                        {
-                            _context.InvestigationOfficers.Add(
-                                new InvestigationOfficer
-                                {
-                                    InvestigationId = investigation.Id,
-                                    PoliceOfficerId = officerId,
-                                    TeamRole = "Team Member",
-                                    AssignedDate = DateTime.Now
-                                });
-                        }
-                    }
-                }
-
-                await _context.SaveChangesAsync();
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                if (!InvestigationExists(investigation.Id))
-                {
-                    return NotFound();
-                }
-
-                throw;
+                return NotFound();
             }
 
             return RedirectToAction(
@@ -527,8 +457,8 @@ public class InvestigationsController : Controller
         return View(investigation);
     }
 
-    // Displays a message when deletion is attempted.
-    // Investigation records must be retained.
+    // Displays the confirmation page before soft-deleting.
+    [Authorize(Roles = "Administrator")]
     public async Task<IActionResult> Delete(int? id)
     {
         if (id == null)
@@ -536,22 +466,20 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        var investigation = await _context.Investigations
-            .FirstOrDefaultAsync(i => i.Id == id);
+        var investigation = await _investigationService
+            .GetByIdAsync(id.Value);
 
         if (investigation == null)
         {
             return NotFound();
         }
 
-        TempData["ErrorMessage"] =
-            "Deletion is not permitted. Investigation records must be retained for accountability and historical reference.";
-
-        return RedirectToAction(nameof(Index));
+        return View(investigation);
     }
 
-    // Prevents investigation records from being deleted.
+    // Soft-deletes the investigation.
     [HttpPost, ActionName("Delete")]
+    [Authorize(Roles = "Administrator")]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> DeleteConfirmed(int? id)
     {
@@ -560,16 +488,16 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        var investigation = await _context.Investigations
-            .FirstOrDefaultAsync(i => i.Id == id);
+        bool deleted = await _investigationService
+            .SoftDeleteAsync(id.Value);
 
-        if (investigation == null)
+        if (!deleted)
         {
             return NotFound();
         }
 
-        TempData["ErrorMessage"] =
-            "Deletion is not permitted. Investigation records must be retained for accountability and historical reference.";
+        TempData["SuccessMessage"] =
+            "Investigation was successfully archived.";
 
         return RedirectToAction(nameof(Index));
     }

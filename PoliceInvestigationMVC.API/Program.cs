@@ -1,0 +1,131 @@
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using PoliceInvestigationMVC.Data;
+using Microsoft.OpenApi.Models;
+using System.Text;
+using PoliceInvestigationMVC.Services.Interfaces;
+using PoliceInvestigationMVC.Services.Implementations;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Register API controllers.
+builder.Services.AddControllers();
+//Register the investigation service with a Scoped lifetime. 
+builder.Services.AddScoped<IInvestigationService, InvestigationService>();
+
+// EF core connect to SQL server/ Database
+builder.Services.AddDbContext<ApplicationDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("DefaultConnection"),
+        sqlOptions =>
+            sqlOptions.MigrationsAssembly("PoliceInvestigationMVC")));
+
+// Connect API authentication to the existing Identity users and roles.
+builder.Services.AddIdentityCore<ApplicationUser>()
+    .AddRoles<IdentityRole>()
+    .AddEntityFrameworkStores<ApplicationDbContext>();
+
+// Read JWT settings from configuration and User Secrets.
+var jwtKey = builder.Configuration["Jwt:Key"]
+    ?? throw new InvalidOperationException("JWT signing key is missing.");
+// Read the expected token issuer and audience from configuration.
+var jwtIssuer = builder.Configuration["Jwt:Issuer"];
+var jwtAudience = builder.Configuration["Jwt:Audience"];
+
+// Configure JWT authentication.
+builder.Services.AddAuthentication(options =>
+{
+    // Use JWT Bearer authentication to identify the caller.
+    options.DefaultAuthenticateScheme =
+        JwtBearerDefaults.AuthenticationScheme;
+    // Use JWT Bearer authentication when a request requires
+    options.DefaultChallengeScheme =
+        JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    // Define the rules used to validate incoming JWT tokens.
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+
+        ValidIssuer = jwtIssuer,
+        ValidAudience = jwtAudience,
+
+        // Convert the configured secret key into a signing key
+        // that can be used to validate the token signature.
+        IssuerSigningKey = new SymmetricSecurityKey(
+            Encoding.UTF8.GetBytes(jwtKey)),
+
+        // Tell ASP.NET Core which claim represents the user's role.
+        RoleClaimType = System.Security.Claims.ClaimTypes.Role,
+
+        // Do not allow extra time beyond the token's expiry time.
+        ClockSkew = TimeSpan.Zero
+    };
+});
+
+// Register authorization services.
+builder.Services.AddAuthorization();
+
+// Register API endpoint metadata services.
+builder.Services.AddEndpointsApiExplorer();
+
+// Configure Swagger to document the API and support JWT authentication.
+builder.Services.AddSwaggerGen(options =>
+{
+    // Define JWT Bearer authentication in Swagger.
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Enter your JWT token here."
+    });
+
+    // Tell Swagger that protected API endpoints require
+    // the Bearer token defined above.
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        {
+            new OpenApiSecurityScheme
+            {
+                Reference = new OpenApiReference
+                {
+                    Type = ReferenceType.SecurityScheme,
+                    Id = "Bearer"
+                }
+            },
+            Array.Empty<string>()
+        }
+    });
+});
+
+// Build the application using the registered services
+// and configuration.
+var app = builder.Build();
+
+// Configure the HTTP request pipeline.
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+// Redirect HTTP requests to HTTPS for secure communication.
+app.UseHttpsRedirection();
+
+// Authentication must come before authorization.
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapControllers();
+
+app.Run();

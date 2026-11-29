@@ -20,4 +20,9 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\PoliceInvestigationMVC.Data\PoliceInvestigationMVC.Data.csproj" />
+    <ProjectReference Include="..\PoliceInvestigationMVC.Services\PoliceInvestigationMVC.Services.csproj" />
+  </ItemGroup>
+
 </Project>
