@@ -47,5 +47,8 @@ namespace PoliceInvestigationMVC.Services.Interfaces
 
         // Restore an archived investigation and make it active again.
         Task<bool> RestoreAsync(int id);
+
+        // Retrieve active police officers for dropdowns and assignments.
+        Task<IEnumerable<PoliceOfficer>> GetAllPoliceOfficersAsync();
     }
 }

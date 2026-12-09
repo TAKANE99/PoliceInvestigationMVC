@@ -1,4 +1,4 @@
-@model PoliceInvestigationMVC.Models.Investigation
+@model PoliceInvestigationMVC.API.DTOs.InvestigationDto
 
 @{
     ViewData["Title"] = "Investigation Details";
@@ -74,7 +74,7 @@
                     <div class="col-md-6 mb-3">
                         <strong>Main Investigating Officer</strong>
                         <p class="text-muted">
-                            @(Model.InvestigatingOfficer?.Name ?? "Not assigned")
+                            @(Model.InvestigatingOfficerName ?? "Not assigned")
                             </p>
                     </div>
 

@@ -127,6 +127,8 @@ namespace PoliceInvestigationMVC.Services.Implementations
             }
 
             existingInvestigation.CaseNumber = investigation.CaseNumber;
+            existingInvestigation.Complainant = investigation.Complainant;
+            existingInvestigation.CrimeCategory = investigation.CrimeCategory;
             existingInvestigation.Title = investigation.Title;
             existingInvestigation.Description = investigation.Description;
             existingInvestigation.Status = investigation.Status;
@@ -156,6 +158,7 @@ namespace PoliceInvestigationMVC.Services.Implementations
             }
 
             // Update investigation information.
+            existingInvestigation.CaseNumber = investigation.CaseNumber;
             existingInvestigation.Complainant = investigation.Complainant;
             existingInvestigation.CrimeCategory = investigation.CrimeCategory;
             existingInvestigation.Title = investigation.Title;
@@ -289,6 +292,16 @@ namespace PoliceInvestigationMVC.Services.Implementations
                         io.InvestigationId == i.Id &&
                         io.PoliceOfficerId == officerId))
                 .OrderByDescending(i => i.DateCreated)
+                .ToListAsync();
+        }
+
+        // Retrieve police officers for investigation assignments and dropdowns.
+        public async Task<IEnumerable<PoliceOfficer>> GetAllPoliceOfficersAsync()
+        {
+            return await _context.PoliceOfficers
+                .AsNoTracking()
+                .Where(o => o.EmploymentStatus == "Active")
+                .OrderBy(o => o.Name)
                 .ToListAsync();
         }
     }

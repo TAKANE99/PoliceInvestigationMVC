@@ -1,12 +1,12 @@
 
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
+using PoliceInvestigationMVC.ApiServices;
 using PoliceInvestigationMVC.Data;
 using PoliceInvestigationMVC.Exceptions;
 using PoliceInvestigationMVC.Models;
-using Microsoft.AspNetCore.Authorization;
-using PoliceInvestigationMVC.Services.Interfaces;
 using System;
 using System.Linq;
 
@@ -17,17 +17,17 @@ public class InvestigationsController : Controller
 {
     // Initializes the controller and provides access to the application database.
     private readonly ApplicationDbContext _context;
-    private readonly IInvestigationService _investigationService;
+    private readonly ApiCommunicationService _apiCommunicationService;
     private readonly string[] _crimeCategories = {
         "Theft", "Robbery","Assault","Murder","Fraud","Housebreaking",
         "Drug-related offence","Other" };
 
     public InvestigationsController(
     ApplicationDbContext context,
-    IInvestigationService investigationService)
+    ApiCommunicationService apiCommunicationService)
     {
         _context = context;
-        _investigationService = investigationService;
+        _apiCommunicationService = apiCommunicationService;
     }
 
     private async Task<PoliceOfficer?> GetLoggedInOfficerAsync()
@@ -44,15 +44,33 @@ public class InvestigationsController : Controller
             .FirstOrDefaultAsync(o => o.ApplicationUserId == userId);
     }
 
-    // Retrieves investigations through the Service Layer.
+    // Retrieves investigations through the API.
     public async Task<IActionResult> Index(int? officerId)
     {
         // Administrators can view all investigations
         // or filter by a specific police officer.
         if (User.IsInRole("Administrator"))
         {
-            var investigations = await _investigationService
-                .GetForAdministratorAsync(officerId);
+            var apiInvestigations = await _apiCommunicationService
+                .GetInvestigationsAsync(officerId);
+
+            var investigations = apiInvestigations.Select(i =>
+                new Investigation
+                {
+                    Id = i.Id,
+                    CaseNumber = i.CaseNumber,
+                    Complainant = i.Complainant,
+                    CrimeCategory = i.CrimeCategory,
+                    Title = i.Title,
+                    Description = i.Description,
+                    Status = i.Status,
+                    IsReviewed = i.IsReviewed,
+                    CaseType = i.CaseType,
+                    Priority = i.Priority,
+                    DateCreated = i.DateCreated,
+                    InvestigatingOfficerId = i.InvestigatingOfficerId,
+                    InvestigatingOfficerName = i.InvestigatingOfficerName
+                }).ToList();
 
             return View(investigations);
         }
@@ -65,10 +83,27 @@ public class InvestigationsController : Controller
             return Forbid();
         }
 
-        // Officers can only view cases assigned to them
-        // or cases where they are investigation team members.
-        var officerInvestigations = await _investigationService
-            .GetForOfficerAsync(officer.Id);
+        // The API identifies the logged-in officer using the JWT
+        // and returns only investigations assigned to that officer.
+        var officerApiInvestigations = await _apiCommunicationService
+            .GetInvestigationsAsync();
+
+        var officerInvestigations = officerApiInvestigations.Select(i =>
+            new Investigation
+            {
+                Id = i.Id,
+                CaseNumber = i.CaseNumber,
+                Complainant = i.Complainant,
+                CrimeCategory = i.CrimeCategory,
+                Title = i.Title,
+                Description = i.Description,
+                Status = i.Status,
+                IsReviewed = i.IsReviewed,
+                CaseType = i.CaseType,
+                Priority = i.Priority,
+                DateCreated = i.DateCreated,
+                InvestigatingOfficerId = i.InvestigatingOfficerId
+            }).ToList();
 
         return View(officerInvestigations);
     }
@@ -76,8 +111,25 @@ public class InvestigationsController : Controller
     [Authorize(Roles = "Administrator")]
     public async Task<IActionResult> Archived()
     {
-        var archivedInvestigations =
-            await _investigationService.GetArchivedAsync();
+        var apiInvestigations =
+            await _apiCommunicationService.GetArchivedInvestigationsAsync();
+
+        var archivedInvestigations = apiInvestigations.Select(i => new Investigation
+        {
+            Id = i.Id,
+            CaseNumber = i.CaseNumber,
+            Complainant = i.Complainant,
+            CrimeCategory = i.CrimeCategory,
+            Title = i.Title,
+            Description = i.Description,
+            Status = i.Status,
+            IsReviewed = i.IsReviewed,
+            CaseType = i.CaseType,
+            Priority = i.Priority,
+            DateCreated = i.DateCreated,
+            InvestigatingOfficerId = i.InvestigatingOfficerId,
+            InvestigatingOfficerName = i.InvestigatingOfficerName
+        }).ToList();
 
         return View(archivedInvestigations);
     }
@@ -92,8 +144,8 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        bool restored = await _investigationService
-            .RestoreAsync(id.Value);
+        bool restored = await _apiCommunicationService
+            .RestoreInvestigationAsync(id.Value);
 
         if (!restored)
         {
@@ -106,9 +158,9 @@ public class InvestigationsController : Controller
         return RedirectToAction(nameof(Archived));
     }
 
-    // Retrieves investigation details.
-    // Administrators can view all cases.
-    // Police Officers can only view their assigned cases.
+    // Retrieves investigation details through the API.
+    // Access permissions are enforced by the API.
+    [Authorize(Roles = "Administrator,PoliceOfficer")]
     public async Task<IActionResult> Details(int? id)
     {
         if (id == null)
@@ -116,55 +168,51 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        var investigation = await _investigationService
-            .GetByIdAsync(id.Value);
+        var apiInvestigation =
+            await _apiCommunicationService.GetInvestigationByIdAsync(id.Value);
 
-        if (investigation == null)
+        if (apiInvestigation == null)
         {
             return NotFound();
         }
 
-        // Administrators can view all investigation details.
-        if (User.IsInRole("Administrator"))
+        var investigation = new Investigation
         {
-            return View(investigation);
-        }
-
-        // Identify the logged-in police officer.
-        var officer = await GetLoggedInOfficerAsync();
-
-        if (officer == null)
-        {
-            return Forbid();
-        }
-
-        // Check whether the officer is assigned to this investigation.
-        bool isAssigned =
-            investigation.InvestigatingOfficerId == officer.Id ||
-            investigation.InvestigationOfficers.Any(io =>
-                io.PoliceOfficerId == officer.Id);
-
-        if (!isAssigned)
-        {
-            return Forbid();
-        }
+            Id = apiInvestigation.Id,
+            CaseNumber = apiInvestigation.CaseNumber,
+            Complainant = apiInvestigation.Complainant,
+            CrimeCategory = apiInvestigation.CrimeCategory,
+            Title = apiInvestigation.Title,
+            Description = apiInvestigation.Description,
+            Status = apiInvestigation.Status,
+            IsReviewed = apiInvestigation.IsReviewed,
+            CaseType = apiInvestigation.CaseType,
+            Priority = apiInvestigation.Priority,
+            DateCreated = apiInvestigation.DateCreated,
+            InvestigatingOfficerId = apiInvestigation.InvestigatingOfficerId,
+            InvestigatingOfficerName = apiInvestigation.InvestigatingOfficerName
+        };
 
         return View(investigation);
     }
 
-    // Displays the investigation registration form and loads the officer options.
+    // Displays the investigation registration form and loads officer options through the API.
     // GET: Investigations/Create
     [Authorize(Roles = "Administrator")]
-    public IActionResult Create()
+    public async Task<IActionResult> Create()
     {
+        // Retrieve active police officers through the API.
+        var officers = await _apiCommunicationService.GetPoliceOfficersAsync();
+
+        // Populate the main investigating officer dropdown.
         ViewData["InvestigatingOfficerId"] = new SelectList(
-            _context.PoliceOfficers,
+            officers,
             "Id",
             "Name");
 
-        // Loads officers for the multiple-selection team list.
+        // Populate the multiple-selection investigation team list.
         ViewData["AvailableOfficers"] = new MultiSelectList(
-            _context.PoliceOfficers,
+            officers,
             "Id",
             "Name");
 
@@ -177,7 +225,7 @@ public class InvestigationsController : Controller
         });
     }
 
-    // Validates and saves an investigation and its additional team members.
+    // Validates and sends an investigation and its additional team members to the API.
     // POST: Investigations/Create
     [Authorize(Roles = "Administrator")]
     [HttpPost]
@@ -187,53 +235,53 @@ public class InvestigationsController : Controller
     Investigation investigation,
         int[]? selectedOfficerIds)
     {
-        // Check that the main investigating officer exists.
-        bool officerExists = await _context.PoliceOfficers
-            .AnyAsync(o => o.Id == investigation.InvestigatingOfficerId);
-
-        if (!officerExists)
-        {
-            ModelState.AddModelError(
-                "InvestigatingOfficerId",
-                "Please select a valid investigating officer.");
-        }
-
         // Remove duplicate selections and exclude the main investigating officer.
         var teamOfficerIds = (selectedOfficerIds ?? Array.Empty<int>())
             .Distinct()
             .Where(id => id != investigation.InvestigatingOfficerId)
             .ToArray();
 
-        // Check that every selected team member exists.
-        int validOfficerCount = await _context.PoliceOfficers
-            .CountAsync(o => teamOfficerIds.Contains(o.Id));
-
-        if (validOfficerCount != teamOfficerIds.Length)
-        {
-            ModelState.AddModelError(
-                "",
-                "One or more selected team members are invalid.");
-        }
-
         ModelState.Remove(nameof(Investigation.CaseNumber));
 
         if (ModelState.IsValid)
         {
-            investigation = await _investigationService
-                .CreateWithTeamAsync(investigation, teamOfficerIds);
+            var createDto = new CreateInvestigationDto
+            {
+                Complainant = investigation.Complainant,
+                CrimeCategory = investigation.CrimeCategory,
+                Title = investigation.Title,
+                Description = investigation.Description,
+                CaseType = investigation.CaseType,
+                Priority = investigation.Priority,
+                Status = "Open",
+                InvestigatingOfficerId = investigation.InvestigatingOfficerId,
+                TeamOfficerIds = teamOfficerIds
+            };
 
-            return RedirectToAction(nameof(Index));
+            var result = await _apiCommunicationService
+                .CreateInvestigationAsync(createDto);
+
+            if (result != null)
+            {
+                return RedirectToAction(nameof(Index));
+            }
+
+            ModelState.AddModelError(
+                "",
+                "The investigation could not be created. Please try again.");
         }
 
         // Reload dropdown options if validation fails.
+        var officers = await _apiCommunicationService.GetPoliceOfficersAsync();
+
         ViewData["InvestigatingOfficerId"] = new SelectList(
-            _context.PoliceOfficers,
+            officers,
             "Id",
             "Name",
             investigation.InvestigatingOfficerId);
 
         ViewData["AvailableOfficers"] = new MultiSelectList(
-            _context.PoliceOfficers,
+            officers,
             "Id",
             "Name",
             teamOfficerIds);
@@ -245,9 +293,9 @@ public class InvestigationsController : Controller
         return View(investigation);
     }
 
-    // Displays the investigation edit form.
-    // Administrators can edit any investigation.
-    // Police Officers can only edit their assigned investigations.
+    // Displays the investigation edit form using data retrieved from the API.
+    // The API checks whether the logged-in user is authorised to access the case.
+    [HttpGet]
     public async Task<IActionResult> Edit(int? id)
     {
         if (id == null)
@@ -255,50 +303,46 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        var investigation = await _context.Investigations
-            .FirstOrDefaultAsync(i => i.Id == id);
+        // Retrieve the investigation through the API.
+        var investigationDto = await _apiCommunicationService
+            .GetInvestigationByIdAsync(id.Value);
 
-        if (investigation == null)
+        if (investigationDto == null)
         {
             return NotFound();
         }
 
-        // Check whether the logged-in officer is assigned to this case.
-        if (!User.IsInRole("Administrator"))
+        // Convert the API response DTO into the MVC model.
+        var investigation = new Investigation
         {
-            var officer = await GetLoggedInOfficerAsync();
+            Id = investigationDto.Id,
+            CaseNumber = investigationDto.CaseNumber,
+            Complainant = investigationDto.Complainant,
+            CrimeCategory = investigationDto.CrimeCategory,
+            Title = investigationDto.Title,
+            Description = investigationDto.Description,
+            Status = investigationDto.Status,
+            IsReviewed = investigationDto.IsReviewed,
+            CaseType = investigationDto.CaseType,
+            Priority = investigationDto.Priority,
+            DateCreated = investigationDto.DateCreated,
+            InvestigatingOfficerId = investigationDto.InvestigatingOfficerId
+        };
 
-            if (officer == null)
-            {
-                return Forbid();
-            }
+        // Retrieve active police officers through the API.
+        var officers = await _apiCommunicationService.GetPoliceOfficersAsync();
 
-            bool isAssigned =
-                investigation.InvestigatingOfficerId == officer.Id ||
-                await _context.InvestigationOfficers.AnyAsync(io =>
-                    io.InvestigationId == investigation.Id &&
-                    io.PoliceOfficerId == officer.Id);
-
-            if (!isAssigned)
-            {
-                return Forbid();
-            }
-        }
-
-        // Load existing team members.
-        var selectedOfficerIds = await _context.InvestigationOfficers
-            .Where(io => io.InvestigationId == investigation.Id)
-            .Select(io => io.PoliceOfficerId)
-            .ToListAsync();
+        // Preserve the existing investigation team assignments.
+        var selectedOfficerIds = investigationDto.TeamOfficerIds;
 
         ViewData["InvestigatingOfficerId"] = new SelectList(
-            _context.PoliceOfficers,
+            officers,
             "Id",
             "Name",
             investigation.InvestigatingOfficerId);
 
         ViewData["AvailableOfficers"] = new MultiSelectList(
-            _context.PoliceOfficers,
+            officers,
             "Id",
             "Name",
             selectedOfficerIds);
@@ -318,7 +362,7 @@ public class InvestigationsController : Controller
     public async Task<IActionResult> Edit(
         int? id,
         [Bind("Id,CaseNumber,Complainant,CrimeCategory,Title,Description,Status,CaseType,Priority,DateCreated,InvestigatingOfficerId,IsReviewed")]
-    Investigation investigation,
+        Investigation investigation,
         int[]? selectedOfficerIds)
     {
         if (id != investigation.Id)
@@ -326,47 +370,37 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        // Retrieve the original investigation.
-        var existingInvestigation = await _context.Investigations
-            .FirstOrDefaultAsync(i => i.Id == id);
+        // Retrieve the original investigation through the API.
+        var apiInvestigation = await _apiCommunicationService
+            .GetInvestigationByIdAsync(id.Value);
 
-        if (existingInvestigation == null)
+        if (apiInvestigation == null)
         {
             return NotFound();
         }
 
         bool isAdministrator = User.IsInRole("Administrator");
 
-        // Check whether a Police Officer is assigned to this case.
+        // Police Officers cannot change administrative assignments.
+        // The API independently verifies that the officer is assigned.
         if (!isAdministrator)
         {
-            var officer = await GetLoggedInOfficerAsync();
+            investigation.InvestigatingOfficerId =
+                apiInvestigation.InvestigatingOfficerId;
 
-            if (officer == null)
-            {
-                return Forbid();
-            }
-
-            bool isAssigned =
-                existingInvestigation.InvestigatingOfficerId == officer.Id ||
-                await _context.InvestigationOfficers.AnyAsync(io =>
-                    io.InvestigationId == existingInvestigation.Id &&
-                    io.PoliceOfficerId == officer.Id);
-
-            if (!isAssigned)
-            {
-                return Forbid();
-            }
+            investigation.IsReviewed = apiInvestigation.IsReviewed;
         }
 
-        // Validate officer assignments only for Administrators.
         var teamOfficerIds = Array.Empty<int>();
 
         if (isAdministrator)
         {
+            var officers = await _apiCommunicationService
+                .GetPoliceOfficersAsync();
+
             if (investigation.InvestigatingOfficerId.HasValue &&
-                !await _context.PoliceOfficers.AnyAsync(
-                    o => o.Id == investigation.InvestigatingOfficerId.Value))
+                !officers.Any(o =>
+                    o.Id == investigation.InvestigatingOfficerId.Value))
             {
                 ModelState.AddModelError(
                     "InvestigatingOfficerId",
@@ -379,10 +413,8 @@ public class InvestigationsController : Controller
                     officerId != investigation.InvestigatingOfficerId)
                 .ToArray();
 
-            int validOfficerCount = await _context.PoliceOfficers
-                .CountAsync(o => teamOfficerIds.Contains(o.Id));
-
-            if (validOfficerCount != teamOfficerIds.Length)
+            if (teamOfficerIds.Any(teamId =>
+                !officers.Any(o => o.Id == teamId)))
             {
                 ModelState.AddModelError(
                     "",
@@ -393,7 +425,7 @@ public class InvestigationsController : Controller
         // Validate investigation status.
         var allowedStatuses = new[]
         {
-            "Open", "In Progress", "Under Review", "Closed"
+        "Open", "In Progress", "Under Review", "Closed"
         };
 
         if (!allowedStatuses.Contains(investigation.Status))
@@ -414,11 +446,25 @@ public class InvestigationsController : Controller
 
         if (ModelState.IsValid)
         {
-            bool updated = await _investigationService
-                .UpdateInvestigationWithTeamAsync(
-                    investigation,
-                    teamOfficerIds,
-                    isAdministrator);
+            var updateDto = new UpdateInvestigationDto
+            {
+                Id = investigation.Id,
+                CaseNumber = investigation.CaseNumber,
+                Complainant = investigation.Complainant,
+                CrimeCategory = investigation.CrimeCategory,
+                Title = investigation.Title,
+                Description = investigation.Description,
+                Status = investigation.Status,
+                IsReviewed = investigation.IsReviewed,
+                CaseType = investigation.CaseType,
+                Priority = investigation.Priority,
+                DateCreated = investigation.DateCreated,
+                InvestigatingOfficerId = investigation.InvestigatingOfficerId,
+                TeamOfficerIds = teamOfficerIds
+            };
+
+            bool updated = await _apiCommunicationService
+                .UpdateInvestigationAsync(id.Value, updateDto);
 
             if (!updated)
             {
@@ -430,22 +476,22 @@ public class InvestigationsController : Controller
                 new { id = investigation.Id });
         }
 
-        // Reload dropdowns if validation fails.
+        // Reload dropdowns through the API if validation fails.
+        var availableOfficers = await _apiCommunicationService
+            .GetPoliceOfficersAsync();
+
         ViewData["InvestigatingOfficerId"] = new SelectList(
-            _context.PoliceOfficers,
+            availableOfficers,
             "Id",
             "Name",
             investigation.InvestigatingOfficerId);
 
         var selectedTeamIds = isAdministrator
             ? teamOfficerIds
-            : await _context.InvestigationOfficers
-                .Where(io => io.InvestigationId == investigation.Id)
-                .Select(io => io.PoliceOfficerId)
-                .ToArrayAsync();
+            : apiInvestigation.TeamOfficerIds.ToArray();
 
         ViewData["AvailableOfficers"] = new MultiSelectList(
-            _context.PoliceOfficers,
+            availableOfficers,
             "Id",
             "Name",
             selectedTeamIds);
@@ -466,8 +512,8 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        var investigation = await _investigationService
-            .GetByIdAsync(id.Value);
+        var investigation = await _apiCommunicationService
+            .GetInvestigationByIdAsync(id.Value);
 
         if (investigation == null)
         {
@@ -488,8 +534,8 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        bool deleted = await _investigationService
-            .SoftDeleteAsync(id.Value);
+        bool deleted = await _apiCommunicationService
+            .SoftDeleteInvestigationAsync(id.Value);
 
         if (!deleted)
         {
@@ -513,19 +559,38 @@ public class InvestigationsController : Controller
             return NotFound();
         }
 
-        var investigation = await _context.Investigations
-            .Include(i => i.InvestigatingOfficer)
-            .FirstOrDefaultAsync(i => i.Id == id);
+        // Retrieve investigation through the API.
+        var apiInvestigation =
+            await _apiCommunicationService.GetInvestigationByIdAsync(id.Value);
 
-        if (investigation == null)
+        if (apiInvestigation == null)
         {
             return NotFound();
         }
 
+        // Map API DTO to MVC Investigation model.
+        var investigation = new Investigation
+        {
+            Id = apiInvestigation.Id,
+            CaseNumber = apiInvestigation.CaseNumber,
+            Complainant = apiInvestigation.Complainant,
+            CrimeCategory = apiInvestigation.CrimeCategory,
+            Title = apiInvestigation.Title,
+            Description = apiInvestigation.Description,
+            Status = apiInvestigation.Status,
+            IsReviewed = apiInvestigation.IsReviewed,
+            CaseType = apiInvestigation.CaseType,
+            Priority = apiInvestigation.Priority,
+            DateCreated = apiInvestigation.DateCreated,
+            InvestigatingOfficerId = apiInvestigation.InvestigatingOfficerId,
+            InvestigatingOfficerName = apiInvestigation.InvestigatingOfficerName
+        };
+
+        // Retrieve police officers through the API.
+        var officers = await _apiCommunicationService.GetPoliceOfficersAsync();
+
         ViewData["OfficerId"] = new SelectList(
-            await _context.PoliceOfficers
-                .OrderBy(o => o.Name)
-                .ToListAsync(),
+            officers,
             "Id",
             "Name",
             investigation.InvestigatingOfficerId);
@@ -533,44 +598,76 @@ public class InvestigationsController : Controller
         return View(investigation);
     }
 
-    // Saves the selected officer's case assignment.
+    // Saves the selected officer's case assignment through the API.
     [HttpPost]
     [ValidateAntiForgeryToken]
     [Authorize(Roles = "Administrator")]
     public async Task<IActionResult> Assign(int id, int officerId)
     {
-        var investigation = await _context.Investigations
-            .FirstOrDefaultAsync(i => i.Id == id);
+        // Retrieve the existing investigation through the API.
+        var apiInvestigation =
+            await _apiCommunicationService.GetInvestigationByIdAsync(id);
 
-        if (investigation == null)
+        if (apiInvestigation == null)
         {
             return NotFound();
         }
 
-        // Confirm that the selected officer exists.
-        var officerExists = await _context.PoliceOfficers
-            .AnyAsync(o => o.Id == officerId);
+        // Retrieve available police officers through the API.
+        var officers =
+            await _apiCommunicationService.GetPoliceOfficersAsync();
 
-        if (!officerExists)
+        // Validate the selected officer.
+        if (!officers.Any(o => o.Id == officerId))
         {
             ModelState.AddModelError(
                 "officerId",
                 "Please select a valid police officer.");
 
-            ViewData["OfficerId"] = new SelectList(
-                await _context.PoliceOfficers
-                    .OrderBy(o => o.Name)
-                    .ToListAsync(),
-                "Id",
-                "Name");
+            var invalidInvestigation = new Investigation
+            {
+                Id = apiInvestigation.Id,
+                CaseNumber = apiInvestigation.CaseNumber,
+                Title = apiInvestigation.Title,
+                InvestigatingOfficerId = apiInvestigation.InvestigatingOfficerId,
+                InvestigatingOfficerName = apiInvestigation.InvestigatingOfficerName
+            };
 
-            return View(investigation);
+            ViewData["OfficerId"] = new SelectList(
+                officers,
+                "Id",
+                "Name",
+                apiInvestigation.InvestigatingOfficerId);
+
+            return View(invalidInvestigation);
         }
 
-        // Assign the investigation to the selected officer.
-        investigation.InvestigatingOfficerId = officerId;
+        // Prepare the update request.
+        var updateDto = new UpdateInvestigationDto
+        {
+            Id = apiInvestigation.Id,
+            CaseNumber = apiInvestigation.CaseNumber,
+            Complainant = apiInvestigation.Complainant,
+            CrimeCategory = apiInvestigation.CrimeCategory,
+            Title = apiInvestigation.Title,
+            Description = apiInvestigation.Description,
+            Status = apiInvestigation.Status,
+            IsReviewed = apiInvestigation.IsReviewed,
+            CaseType = apiInvestigation.CaseType,
+            Priority = apiInvestigation.Priority,
+            DateCreated = apiInvestigation.DateCreated,
+            InvestigatingOfficerId = officerId,
+            TeamOfficerIds = apiInvestigation.TeamOfficerIds.ToArray()
+        };
 
-        await _context.SaveChangesAsync();
+        // Update the investigation through the API.
+        bool updated = await _apiCommunicationService
+            .UpdateInvestigationAsync(id, updateDto);
+
+        if (!updated)
+        {
+            return NotFound();
+        }
 
         TempData["SuccessMessage"] =
             "Investigation successfully assigned to the police officer.";
@@ -588,32 +685,26 @@ public class InvestigationsController : Controller
     //Returns a summary of investigations.
     public async Task<IActionResult> CaseSummary()
     {
-        var investigations = await _context.Investigations
-            .Select(i => new
-            {
-                i.CaseNumber,
-                i.Title,
-                i.Status
-            })
-            .ToListAsync();
+        var investigations = await _apiCommunicationService
+            .GetCaseSummaryAsync();
 
         return Json(investigations);
     }
 
-    //Counts investigations with Open status.
+    // Counts investigations with Open status using the API.
     public async Task<IActionResult> OpenCaseCount()
     {
-        int count = await _context.Investigations
-            .CountAsync(i => i.Status == "Open");
+        int count = await _apiCommunicationService
+            .GetOpenCaseCountAsync();
 
         return Content($"Total open investigations: {count}");
     }
 
-    //Checks whether any open investigations exist.
+    // Checks whether any open investigations exist through the API.
     public async Task<IActionResult> HasOpenCases()
     {
-        bool hasOpenCases = await _context.Investigations
-            .AnyAsync(i => i.Status == "Open");
+        bool hasOpenCases = await _apiCommunicationService
+            .HasOpenCasesAsync();
 
         return Content(
             hasOpenCases
@@ -621,11 +712,11 @@ public class InvestigationsController : Controller
                 : "No open investigations found.");
     }
 
-    //Checks whether all investigations have case numbers.
+    // Checks whether all investigations have case numbers.
     public async Task<IActionResult> CheckCaseNumbers()
     {
-        bool allHaveCaseNumbers = await _context.Investigations
-            .AllAsync(i => !string.IsNullOrWhiteSpace(i.CaseNumber));
+        bool allHaveCaseNumbers = await _apiCommunicationService
+            .CheckCaseNumbersAsync();
 
         return Content(
             allHaveCaseNumbers
@@ -633,38 +724,28 @@ public class InvestigationsController : Controller
                 : "Some investigations are missing a case number.");
     }
 
-    //	Groups investigations according to their status.
+    // Groups investigations according to their status using the API.
     public async Task<IActionResult> CasesByStatus()
     {
-        var cases = await _context.Investigations
-            .GroupBy(i => i.Status)
-            .Select(g => new
-            {
-                Status = g.Key,
-                Total = g.Count()
-            })
-            .ToListAsync();
+        var cases = await _apiCommunicationService
+            .GetCasesByStatusAsync();
 
         return Json(cases);
     }
 
-    //	Calculates the average age of investigations in days.
+    // Calculates the average age of investigations through the API.
     public async Task<IActionResult> AverageCaseAge()
     {
-        var dates = await _context.Investigations
-            .Select(i => i.DateCreated)
-            .ToListAsync();
+        var result = await _apiCommunicationService
+            .GetAverageCaseAgeAsync();
 
-        if (dates.Count == 0)
+        if (!result.HasInvestigations)
         {
             return Content("There are no investigations to calculate.");
         }
 
-        double averageDays = dates
-            .Average(date => (DateTime.Now - date).TotalDays);
-
         return Content(
-            $"Average investigation age: {averageDays:F1} days");
+            $"Average investigation age: {result.AverageDays:F1} days");
     }
 
     // Validates investigation closure using the application's business rules.
@@ -688,8 +769,30 @@ public class InvestigationsController : Controller
     // Demonstrates the use of generics to return investigation results.
     public async Task<IActionResult> TestGeneric()
     {
-        var investigation = await _context.Investigations
-            .FirstOrDefaultAsync();
+        var investigationDto =
+            await _apiCommunicationService.GetFirstInvestigationAsync();
+
+        Investigation? investigation = null;
+
+        if (investigationDto != null)
+        {
+            investigation = new Investigation
+            {
+                Id = investigationDto.Id,
+                CaseNumber = investigationDto.CaseNumber,
+                Complainant = investigationDto.Complainant,
+                CrimeCategory = investigationDto.CrimeCategory,
+                Title = investigationDto.Title,
+                Description = investigationDto.Description,
+                Status = investigationDto.Status,
+                IsReviewed = investigationDto.IsReviewed,
+                CaseType = investigationDto.CaseType,
+                Priority = investigationDto.Priority,
+                DateCreated = investigationDto.DateCreated,
+                InvestigatingOfficerId = investigationDto.InvestigatingOfficerId,
+                InvestigatingOfficerName = investigationDto.InvestigatingOfficerName
+            };
+        }
 
         var result = new OperationResult<Investigation>
         {
@@ -709,13 +812,30 @@ public class InvestigationsController : Controller
     // Demonstrates how delegates can be used to check investigation priority.
     public async Task<IActionResult> TestDelegate()
     {
-        var investigation = await _context.Investigations
-            .FirstOrDefaultAsync();
+        var dto = await _apiCommunicationService
+            .GetFirstInvestigationForDelegateAsync();
 
-        if (investigation == null)
+        if (dto == null)
         {
             return Content("No investigations found.");
         }
+
+        var investigation = new Investigation
+        {
+            Id = dto.Id,
+            CaseNumber = dto.CaseNumber,
+            Complainant = dto.Complainant,
+            CrimeCategory = dto.CrimeCategory,
+            Title = dto.Title,
+            Description = dto.Description,
+            Status = dto.Status,
+            IsReviewed = dto.IsReviewed,
+            CaseType = dto.CaseType,
+            Priority = dto.Priority,
+            DateCreated = dto.DateCreated,
+            InvestigatingOfficerId = dto.InvestigatingOfficerId,
+            InvestigatingOfficerName = dto.InvestigatingOfficerName
+        };
 
         InvestigationCheck isHighPriority =
             i => i.Priority == "High";
@@ -731,7 +851,7 @@ public class InvestigationsController : Controller
     // Demonstrates how events can notify the application when an investigation is created.
     public IActionResult TestInvestigationEvent()
     {
-        var service = new InvestigationEventService();
+        var service = new PoliceInvestigationMVC.Services.Implementations.InvestigationEventService();
 
         string message = "No event received.";
 
@@ -770,30 +890,22 @@ public class InvestigationsController : Controller
         }
     }
 
-    // Retrieves investigations filtered by priority and status.
-    //Retrieves high-priority investigations.
+    // Retrieves high-priority investigations through the API.
     public async Task<IActionResult> HighPriorityCases()
     {
-        InvestigationCheck isHighPriority =
-            i => i.Priority == "High";
+        var investigations = await _apiCommunicationService
+            .GetHighPriorityCasesAsync();
 
-        var investigations = await _context.Investigations
-            .ToListAsync();
-
-        var highPriorityCases = investigations
-            .Where(i => isHighPriority(i))
-            .ToList();
-
-        return Json(highPriorityCases);
+        return Json(investigations);
     }
-    //Retrieves closed investigations.
+
+    // Retrieves closed investigations through the API.
     public async Task<IActionResult> ClosedCases()
     {
-        var closedCases = await _context.Investigations
-            .Where(i => i.Status == "Closed")
-            .ToListAsync();
+        var investigations = await _apiCommunicationService
+            .GetClosedCasesAsync();
 
-        return Json(closedCases);
+        return Json(investigations);
     }
 
 }

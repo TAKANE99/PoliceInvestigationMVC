@@ -1,4 +1,6 @@
-﻿namespace PoliceInvestigationMVC.Exceptions
+﻿using PoliceInvestigationMVC.Exceptions;
+
+namespace PoliceInvestigationMVC.Exceptions
 {
     public class InvestigationException : Exception
     {

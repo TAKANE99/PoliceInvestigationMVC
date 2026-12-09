@@ -2,19 +2,21 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 
-using System;
-using System.Collections.Generic;
-using System.ComponentModel.DataAnnotations;
-using System.Linq;
-using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Logging;
+using PoliceInvestigationMVC.ApiServices;
 using PoliceInvestigationMVC.Data;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Threading.Tasks;
+using PoliceInvestigationMVC.ApiServices;
 
 namespace PoliceInvestigationMVC.Areas.Identity.Pages.Account;
 
@@ -22,11 +24,15 @@ public class LoginModel : PageModel
 {
     private readonly SignInManager<ApplicationUser> _signInManager;
     private readonly ILogger<LoginModel> _logger;
+    private readonly ApiCommunicationService _apiCommunicationService;
 
-    public LoginModel(SignInManager<ApplicationUser> signInManager, ILogger<LoginModel> logger)
+    public LoginModel(SignInManager<ApplicationUser> signInManager, 
+        ILogger<LoginModel> logger, 
+        ApiCommunicationService apiCommunicationService)
     {
         _signInManager = signInManager;
         _logger = logger;
+        _apiCommunicationService = apiCommunicationService;
     }
 
     /// <summary>
@@ -113,9 +119,48 @@ public class LoginModel : PageModel
             // This doesn't count login failures towards account lockout
             // To enable password failures to trigger account lockout, set lockoutOnFailure: true
             var result = await _signInManager.PasswordSignInAsync(Input.Email, Input.Password, Input.RememberMe, lockoutOnFailure: false);
+
             if (result.Succeeded)
             {
-                _logger.LogInformation("User logged in.");
+                // Request a JWT token from the API.
+                var apiLogin = await _apiCommunicationService.LoginAsync(
+                    Input.Email,
+                    Input.Password);
+
+                // Ensure that the API successfully authenticated the user.
+                if (apiLogin == null || string.IsNullOrWhiteSpace(apiLogin.Token))
+                {
+                    // Sign out of MVC if API authentication fails.
+                    await _signInManager.SignOutAsync();
+
+                    ModelState.AddModelError(
+                        string.Empty,
+                        "Login was unsuccessful. The API could not authenticate your account.");
+
+                    return Page();
+                }
+
+                // Store the JWT token securely in the server-side session.
+                HttpContext.Session.SetString("JWToken", apiLogin.Token);
+
+                await HttpContext.Session.CommitAsync();
+
+                var savedToken = HttpContext.Session.GetString("JWToken");
+
+                _logger.LogInformation(
+                    "JWT session check after login: {TokenSaved}",
+                    !string.IsNullOrWhiteSpace(savedToken));
+
+                // Store the user's API roles in the session.
+                HttpContext.Session.SetString(
+                    "UserRoles",
+                    string.Join(",", apiLogin.Roles));
+
+                // Explicitly commit the session before redirecting.
+                await HttpContext.Session.CommitAsync();
+
+                _logger.LogInformation("User logged in successfully.");
+
                 return LocalRedirect(returnUrl);
             }
             if (result.RequiresTwoFactor)

@@ -1,24 +1,51 @@
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Data;
 using Microsoft.AspNetCore.Identity;
-using PoliceInvestigationMVC.Services.Interfaces;
+using Microsoft.EntityFrameworkCore;
+using PoliceInvestigationMVC.ApiServices;
+using PoliceInvestigationMVC.Data;
 using PoliceInvestigationMVC.Services.Implementations;
+using PoliceInvestigationMVC.Services.Interfaces;
+
 
 //Creates the application builder and loads configuration and services. 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddScoped<IInvestigationService, InvestigationService>();
+// Register HttpClient to communicate with the Web API.
+builder.Services.AddHttpClient("PoliceInvestigationAPI", client =>
+{
+    client.BaseAddress = new Uri(
+        builder.Configuration["ApiSettings:BaseUrl"]!);
+});
 
-// Registers the database context and configures the application to use SQL Server.
+// Register the API communication service.
+builder.Services.AddScoped<ApiCommunicationService>();
+
+// Registers the MVC database context temporarily during migration.
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(
         builder.Configuration.GetConnectionString("DefaultConnection"),
         sqlOptions =>
             sqlOptions.MigrationsAssembly("PoliceInvestigationMVC")));
 
+builder.Services.AddScoped<IInvestigationService, InvestigationService>();
+
 // Registers MVC controllers, views and Razor Pages services.
 builder.Services.AddControllersWithViews();
 builder.Services.AddRazorPages();
+
+// Register distributed memory cache for session storage.
+builder.Services.AddDistributedMemoryCache();
+
+// Allows services to access the current HTTP context.
+builder.Services.AddHttpContextAccessor();
+
+// Configure server-side session to retain the API JWT token.
+builder.Services.AddSession(options =>
+{
+    options.IdleTimeout = TimeSpan.FromMinutes(60);
+    options.Cookie.HttpOnly = true;
+    options.Cookie.IsEssential = true;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+});
 
 // Configures Identity password requirements and application roles.
 builder.Services.AddDefaultIdentity<ApplicationUser>(options =>
@@ -34,8 +61,8 @@ builder.Services.AddDefaultIdentity<ApplicationUser>(options =>
 
     options.SignIn.RequireConfirmedAccount = false;
 })
-.AddRoles<IdentityRole>()
-.AddEntityFrameworkStores<ApplicationDbContext>();
+    .AddRoles<IdentityRole>()
+    .AddEntityFrameworkStores<ApplicationDbContext>();
 
 // Configures the login and access-denied pages for the application.
 builder.Services.ConfigureApplicationCookie(options =>
@@ -46,12 +73,6 @@ builder.Services.ConfigureApplicationCookie(options =>
 
 //Builds the application using the registered services and configuration.
 var app = builder.Build();
-
-// Creates sample roles, users, stations, officers and investigations.
-using (var scope = app.Services.CreateScope())
-{
-    await DatabaseSeeder.SeedAsync(scope.ServiceProvider);
-}
 
 // Configures error handling and security settings for the application.
 if (app.Environment.IsDevelopment())
@@ -69,6 +90,8 @@ app.UseHttpsRedirection();
 app.UseStaticFiles();
 
 app.UseRouting();
+
+app.UseSession();
 
 app.UseAuthentication();
 app.UseAuthorization();

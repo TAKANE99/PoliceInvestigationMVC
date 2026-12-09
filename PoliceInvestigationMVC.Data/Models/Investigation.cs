@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace PoliceInvestigationMVC.Models
 {
@@ -47,6 +48,9 @@ namespace PoliceInvestigationMVC.Models
         // Foreign key: the officer assigned to investigate the case.
         // Nullable because a case can exist before an officer is assigned.
         public int? InvestigatingOfficerId { get; set; }
+
+        [NotMapped]
+        public string? InvestigatingOfficerName { get; set; }
 
         // Navigation properties linking the investigation to its review and assigned officers.
         public CaseReview? CaseReview { get; set; }
