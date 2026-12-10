@@ -16,7 +16,7 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Threading.Tasks;
-using PoliceInvestigationMVC.ApiServices;
+using System.Diagnostics;
 
 namespace PoliceInvestigationMVC.Areas.Identity.Pages.Account;
 
@@ -122,10 +122,33 @@ public class LoginModel : PageModel
 
             if (result.Succeeded)
             {
+                System.Diagnostics.Debug.WriteLine("LOGIN HANDLER: Password sign-in succeeded.");
+
                 // Request a JWT token from the API.
                 var apiLogin = await _apiCommunicationService.LoginAsync(
                     Input.Email,
                     Input.Password);
+
+                System.Diagnostics.Debug.WriteLine(
+                    $"LOGIN HANDLER: API response received: {apiLogin != null}");
+
+                System.Diagnostics.Debug.WriteLine(
+                    $"LOGIN HANDLER: API token received: {!string.IsNullOrWhiteSpace(apiLogin?.Token)}");
+
+                // LOGIN DIAGNOSTIC
+                Debug.WriteLine("========== LOGIN DIAGNOSTIC ==========");
+
+                Debug.WriteLine($"API response received: {apiLogin != null}");
+
+                Debug.WriteLine(
+                    $"API token available: {!string.IsNullOrWhiteSpace(apiLogin?.Token)}");
+
+                Debug.WriteLine($"MVC Session ID: {HttpContext.Session.Id}");
+
+                Debug.WriteLine(
+                    $"JWT saved: {!string.IsNullOrWhiteSpace(HttpContext.Session.GetString("JWToken"))}");
+
+                Debug.WriteLine("======================================");
 
                 // Ensure that the API successfully authenticated the user.
                 if (apiLogin == null || string.IsNullOrWhiteSpace(apiLogin.Token))
@@ -144,6 +167,11 @@ public class LoginModel : PageModel
                 HttpContext.Session.SetString("JWToken", apiLogin.Token);
 
                 await HttpContext.Session.CommitAsync();
+
+                _logger.LogInformation(
+                    "LOGIN SESSION - Session ID: {SessionId}, JWT available: {TokenAvailable}",
+                    HttpContext.Session.Id,
+                    !string.IsNullOrWhiteSpace(HttpContext.Session.GetString("JWToken")));
 
                 var savedToken = HttpContext.Session.GetString("JWToken");
 

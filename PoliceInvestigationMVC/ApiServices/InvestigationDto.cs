@@ -1,4 +1,5 @@
-﻿using System;
+﻿using PoliceInvestigationMVC.API.DTOs;
+using System;
 
 namespace PoliceInvestigationMVC.ApiServices
 {
@@ -32,5 +33,16 @@ namespace PoliceInvestigationMVC.ApiServices
         public string? InvestigatingOfficerName { get; set; }
 
         public List<int> TeamOfficerIds { get; set; } = new();
+
+        public List<InvestigationTeamMemberDto> InvestigationOfficers { get; set; } = new();
+    }
+
+    public class InvestigationTeamMemberDto
+    {
+        public string PoliceOfficerName { get; set; } = string.Empty;
+
+        public string TeamRole { get; set; } = string.Empty;
+
+        public DateTime AssignedDate { get; set; }
     }
 }

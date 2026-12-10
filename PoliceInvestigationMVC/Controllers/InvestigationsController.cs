@@ -190,7 +190,20 @@ public class InvestigationsController : Controller
             Priority = apiInvestigation.Priority,
             DateCreated = apiInvestigation.DateCreated,
             InvestigatingOfficerId = apiInvestigation.InvestigatingOfficerId,
-            InvestigatingOfficerName = apiInvestigation.InvestigatingOfficerName
+            InvestigatingOfficerName = apiInvestigation.InvestigatingOfficerName,
+
+            InvestigationOfficers = apiInvestigation.InvestigationOfficers
+            .Select(member => new InvestigationOfficer
+            {
+                TeamRole = member.TeamRole,
+                AssignedDate = member.AssignedDate,
+
+                PoliceOfficer = new PoliceOfficer
+                {
+                    Name = member.PoliceOfficerName
+                }
+            })
+            .ToList()
         };
 
         return View(investigation);

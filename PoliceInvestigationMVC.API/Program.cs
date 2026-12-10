@@ -66,7 +66,58 @@ builder.Services.AddAuthentication(options =>
         RoleClaimType = System.Security.Claims.ClaimTypes.Role,
 
         // Do not allow extra time beyond the token's expiry time.
-        ClockSkew = TimeSpan.Zero
+        ClockSkew = TimeSpan.Zero,
+
+    };
+
+    // TEMPORARY: Identify why incoming JWT tokens are rejected.
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            var hasBearerToken =
+                context.Request.Headers.Authorization
+                    .ToString()
+                    .StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase);
+
+            Console.WriteLine(
+                $"JWT DIAGNOSTIC - Bearer token received: {hasBearerToken}");
+
+            return Task.CompletedTask;
+        },
+
+        OnAuthenticationFailed = context =>
+        {
+            Console.WriteLine(
+                $"JWT DIAGNOSTIC - Authentication failed: {context.Exception.Message}");
+
+            return Task.CompletedTask;
+        },
+
+        OnTokenValidated = context =>
+        {
+            var email = context.Principal?.Identity?.Name ?? "Not identified";
+
+            var roles = context.Principal?
+                .FindAll(System.Security.Claims.ClaimTypes.Role)
+                .Select(c => c.Value);
+
+            Console.WriteLine(
+                $"JWT DIAGNOSTIC - Token validated. Identity: {email}");
+
+            Console.WriteLine(
+                $"JWT DIAGNOSTIC - Roles: {string.Join(", ", roles ?? Enumerable.Empty<string>())}");
+
+            return Task.CompletedTask;
+        },
+
+        OnChallenge = context =>
+        {
+            Console.WriteLine(
+                $"JWT DIAGNOSTIC - Challenge. Error: {context.Error}; Description: {context.ErrorDescription}");
+
+            return Task.CompletedTask;
+        }
     };
 });
 

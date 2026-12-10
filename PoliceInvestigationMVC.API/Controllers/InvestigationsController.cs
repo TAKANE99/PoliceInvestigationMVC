@@ -172,6 +172,7 @@ namespace PoliceInvestigationMVC.API.Controllers
 
         // GET: api/Investigations/FirstInvestigation
         // Retrieves the first investigation for the MVC Generics demonstration.
+        [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("FirstInvestigation")]
         public async Task<ActionResult<InvestigationDto>> GetFirstInvestigation()
         {
@@ -432,10 +433,25 @@ namespace PoliceInvestigationMVC.API.Controllers
                 InvestigatingOfficerId = investigation.InvestigatingOfficerId,
                 InvestigatingOfficerName = investigation.InvestigatingOfficer?.Name,
 
+                // Return the IDs of officers assigned to the investigation.
                 TeamOfficerIds = await _context.InvestigationOfficers
-                .Where(io => io.InvestigationId == investigation.Id)
-                .Select(io => io.PoliceOfficerId)
-                .ToListAsync()
+                    .Where(io => io.InvestigationId == investigation.Id)
+                    .Select(io => io.PoliceOfficerId)
+                    .ToListAsync(),
+
+                // Return detailed information about each assigned team member.
+                InvestigationOfficers = await _context.InvestigationOfficers
+                    .Where(io => io.InvestigationId == investigation.Id)
+                    .Select(io => new InvestigationTeamMemberDto
+                    {
+                        PoliceOfficerName = io.PoliceOfficer != null
+                            ? io.PoliceOfficer.Name
+                            : "Officer not found",
+
+                        TeamRole = io.TeamRole,
+                        AssignedDate = io.AssignedDate
+                    })
+                    .ToListAsync()
             };
 
             return Ok(result);

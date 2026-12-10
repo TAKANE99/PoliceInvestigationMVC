@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 
 namespace PoliceInvestigationMVC.API.DTOs
 {
@@ -31,6 +32,19 @@ namespace PoliceInvestigationMVC.API.DTOs
 
         public string? InvestigatingOfficerName { get; set; }
 
+        // IDs of officers assigned to the investigation team.
         public List<int> TeamOfficerIds { get; set; } = new();
+
+        // Detailed information about assigned team members.
+        public List<InvestigationTeamMemberDto> InvestigationOfficers { get; set; } = new();
+    }
+
+    public class InvestigationTeamMemberDto
+    {
+        public string PoliceOfficerName { get; set; } = string.Empty;
+
+        public string TeamRole { get; set; } = string.Empty;
+
+        public DateTime AssignedDate { get; set; }
     }
 }

@@ -1,7 +1,6 @@
 ﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using PoliceInvestigationMVC.DTOs;
 
 namespace PoliceInvestigationMVC.ApiServices
 {
@@ -25,10 +24,18 @@ namespace PoliceInvestigationMVC.ApiServices
             var token = _httpContextAccessor.HttpContext?
                 .Session.GetString("JWToken");
 
+            var hasToken = !string.IsNullOrWhiteSpace(token);
+
             _httpClient.DefaultRequestHeaders.Authorization =
-                string.IsNullOrWhiteSpace(token)
-                    ? null
-                    : new AuthenticationHeaderValue("Bearer", token);
+                hasToken
+                    ? new AuthenticationHeaderValue("Bearer", token)
+                    : null;
+
+            // Never log the actual JWT.
+            Console.WriteLine($"JWT available in session: {hasToken}");
+            Console.WriteLine(
+                $"Bearer header configured: " +
+                $"{_httpClient.DefaultRequestHeaders.Authorization != null}");
         }
 
         // Authenticate with the API and retrieve a JWT token.
@@ -51,6 +58,7 @@ namespace PoliceInvestigationMVC.ApiServices
                 .ReadFromJsonAsync<ApiLoginResponseDto>();
         }
 
+
         // Retrieve investigations from the API.
         // Administrators can optionally filter by investigating officer.
         public async Task<List<InvestigationDto>> GetInvestigationsAsync(
@@ -71,6 +79,56 @@ namespace PoliceInvestigationMVC.ApiServices
 
             return await response.Content.ReadFromJsonAsync<List<InvestigationDto>>()
                    ?? new List<InvestigationDto>();
+        }
+
+        public async Task<AdminDashboardDto> GetAdminDashboardAsync()
+        {
+            var session = _httpContextAccessor.HttpContext?.Session;
+
+            Console.WriteLine(
+                $"DASHBOARD SESSION - Session ID: {session?.Id ?? "No session"}");
+
+            Console.WriteLine(
+                $"DASHBOARD SESSION - Session available: {session?.IsAvailable}");
+
+            var token = _httpContextAccessor.HttpContext?
+                .Session.GetString("JWToken");
+
+            Console.WriteLine(
+                $"MVC DIAGNOSTIC - JWT exists in session: {!string.IsNullOrWhiteSpace(token)}");
+
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                throw new InvalidOperationException(
+                    "JWT token is missing from the MVC session.");
+            }
+
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get, "api/AdminDashboard");
+
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", token);
+
+            Console.WriteLine(
+                "MVC DIAGNOSTIC - Sending dashboard request with Bearer authentication.");
+
+            var response = await _httpClient.SendAsync(request);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var error = await response.Content.ReadAsStringAsync();
+
+                Console.WriteLine(
+                    $"MVC DIAGNOSTIC - API response: {(int)response.StatusCode} {response.StatusCode}");
+
+                Console.WriteLine($"MVC DIAGNOSTIC - API response details: {error}");
+
+                throw new HttpRequestException(
+                    $"API returned {(int)response.StatusCode} ({response.StatusCode}). {error}");
+            }
+
+            return await response.Content.ReadFromJsonAsync<AdminDashboardDto>()
+                ?? new AdminDashboardDto();
         }
 
         // Retrieve investigation summaries from the API.

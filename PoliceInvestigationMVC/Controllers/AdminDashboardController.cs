@@ -1,49 +1,33 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Data;
+using PoliceInvestigationMVC.ApiServices;
 
 namespace PoliceInvestigationMVC.Controllers
 {
-    // Only users with the Administrator role can access this controller.
     [Authorize(Roles = "Administrator")]
     public class AdminDashboardController : Controller
     {
-        private readonly ApplicationDbContext _context;
+        private readonly ApiCommunicationService _apiService;
 
-        // Connects the controller to the application database.
-        public AdminDashboardController(ApplicationDbContext context)
+        public AdminDashboardController(
+            ApiCommunicationService apiService)
         {
-            _context = context;
+            _apiService = apiService;
         }
 
-        // Displays the Administrator Dashboard and system statistics.
         public async Task<IActionResult> Index()
         {
-            // Total investigations registered in the system.
-            ViewBag.TotalCases = await _context.Investigations.CountAsync();
+            var dashboard = await _apiService.GetAdminDashboardAsync();
 
-            // Active investigations include Open and In Progress cases.
-            ViewBag.OpenCases = await _context.Investigations
-                .CountAsync(i => i.Status == "Open" || i.Status == "In Progress");
+            ViewBag.TotalCases = dashboard.TotalCases;
+            ViewBag.OpenCases = dashboard.OpenCases;
+            ViewBag.ClosedCases = dashboard.ClosedCases;
+            ViewBag.UnassignedCases = dashboard.UnassignedCases;
+            ViewBag.TotalOfficers = dashboard.TotalOfficers;
+            ViewBag.TotalStations = dashboard.TotalStations;
 
-            // Closed investigations.
-            ViewBag.ClosedCases = await _context.Investigations
-                .CountAsync(i => i.Status == "Closed");
-
-            // Investigations without a main investigating officer.
-            ViewBag.UnassignedCases = await _context.Investigations
-                .CountAsync(i => i.InvestigatingOfficerId == null);
-
-            // Total police officers and stations.
-            ViewBag.TotalOfficers = await _context.PoliceOfficers.CountAsync();
-            ViewBag.TotalStations = await _context.PoliceStations.CountAsync();
-            // Retrieve investigations that still need a main investigating officer.
-            ViewBag.UnassignedInvestigations = await _context.Investigations
-                .Include(i => i.InvestigatingOfficer)
-                .Where(i => i.InvestigatingOfficerId == null)
-                .OrderByDescending(i => i.DateCreated)
-                .ToListAsync();
+            ViewBag.UnassignedInvestigations =
+                dashboard.UnassignedInvestigations;
 
             return View();
         }
