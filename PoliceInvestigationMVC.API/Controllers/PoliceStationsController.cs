@@ -3,12 +3,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PoliceInvestigationMVC.API.DTOs.PoliceStations;
 using PoliceInvestigationMVC.Data;
+using Microsoft.AspNetCore.Authorization;
 
 namespace PoliceInvestigationMVC.API.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
-    [Authorize]
+    [Authorize(Roles = "Administrator")]
     public class PoliceStationsController : ControllerBase
     {
         private readonly ApplicationDbContext _context;

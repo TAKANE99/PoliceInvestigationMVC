@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using Microsoft.Extensions.Logging;
 
 namespace PoliceInvestigationMVC.Areas.Identity.Pages.Account;
 
@@ -21,16 +20,18 @@ public class LogoutModel : PageModel
         await HttpContext.SignOutAsync(
             IdentityConstants.ApplicationScheme);
 
-        // Remove the API JWT and stored user roles.
+        // Remove all authentication-related session information.
         HttpContext.Session.Remove("JWToken");
         HttpContext.Session.Remove("UserRoles");
+        HttpContext.Session.Remove("MustChangePassword");
 
         // Complete the session changes.
         await HttpContext.Session.CommitAsync();
 
         _logger.LogInformation("User logged out.");
 
-        if (!string.IsNullOrEmpty(returnUrl))
+        if (!string.IsNullOrEmpty(returnUrl) &&
+            Url.IsLocalUrl(returnUrl))
         {
             return LocalRedirect(returnUrl);
         }

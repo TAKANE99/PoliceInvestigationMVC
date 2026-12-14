@@ -76,8 +76,8 @@ public class LoginModel : PageModel
             if (apiLogin == null ||
                 string.IsNullOrWhiteSpace(apiLogin.Token) ||
                 string.IsNullOrWhiteSpace(apiLogin.Email) ||
-                apiLogin.Roles == null ||
-                !apiLogin.Roles.Any())
+                (!apiLogin.MustChangePassword &&
+                (apiLogin.Roles == null || !apiLogin.Roles.Any())))
             {
                 ModelState.AddModelError(
                     string.Empty,
@@ -93,9 +93,14 @@ public class LoginModel : PageModel
                 new Claim(ClaimTypes.Email, apiLogin.Email)
             };
 
-            foreach (var role in apiLogin.Roles.Distinct())
+            // Only assign application roles after the temporary
+            // password requirement has been satisfied.
+            if (!apiLogin.MustChangePassword)
             {
-                claims.Add(new Claim(ClaimTypes.Role, role));
+                foreach (var role in apiLogin.Roles.Distinct())
+                {
+                    claims.Add(new Claim(ClaimTypes.Role, role));
+                }
             }
 
             var identity = new ClaimsIdentity(
@@ -122,7 +127,7 @@ public class LoginModel : PageModel
 
             HttpContext.Session.SetString(
                 "UserRoles",
-                string.Join(",", apiLogin.Roles));
+                string.Join(",", apiLogin.Roles ?? new List<string>()));
 
             // Store whether the user must change their temporary password.
             HttpContext.Session.SetString(

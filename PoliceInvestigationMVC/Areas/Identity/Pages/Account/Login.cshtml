@@ -16,6 +16,13 @@
 
     <div class="saps-login-divider"></div>
 
+    @if (TempData["StatusMessage"] != null)
+    {
+        <div class="alert alert-success" role="alert">
+            @TempData["StatusMessage"]
+        </div>
+    }
+
     <form id="account" method="post">
 
         <div asp-validation-summary="ModelOnly"

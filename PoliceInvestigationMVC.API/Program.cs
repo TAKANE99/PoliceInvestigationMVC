@@ -12,17 +12,18 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Register API controllers.
 builder.Services.AddControllers();
-//Register the investigation service with a Scoped lifetime. 
+
+// ependency injection
 builder.Services.AddScoped<IInvestigationService, InvestigationService>();
 
-// EF core connect to SQL server/ Database
+// The API is configured to connect to SQL Server using DefaultConnection
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(
         builder.Configuration.GetConnectionString("DefaultConnection"),
         sqlOptions =>
             sqlOptions.MigrationsAssembly("PoliceInvestigationMVC")));
 
-// Connect API authentication to the existing Identity users and roles.
+// Allows the API to use the existing Identity users and roles stored in your SQL Server database.
 builder.Services.AddIdentityCore<ApplicationUser>()
     .AddRoles<IdentityRole>()
     .AddEntityFrameworkStores<ApplicationDbContext>();

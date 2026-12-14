@@ -89,7 +89,44 @@ app.UseRouting();
 app.UseSession();
 
 app.UseAuthentication();
+
+// Prevent users with temporary passwords from accessing other pages.
+app.Use(async (context, next) =>
+{
+    var mustChangePassword =
+        context.Session.GetString("MustChangePassword");
+
+    if (context.User.Identity?.IsAuthenticated == true &&
+        string.Equals(mustChangePassword, "True",
+            StringComparison.OrdinalIgnoreCase))
+    {
+        var currentPath = context.Request.Path;
+
+        var allowedPaths = new[]
+        {
+            "/Identity/Account/ChangeTemporaryPassword",
+            "/Identity/Account/Logout"
+        };
+
+        var isAllowedPath = allowedPaths.Any(path =>
+            currentPath.Equals(path,
+                StringComparison.OrdinalIgnoreCase));
+
+        if (!isAllowedPath)
+        {
+            context.Response.Redirect(
+                "/Identity/Account/ChangeTemporaryPassword");
+
+            return;
+        }
+    }
+
+    await next();
+});
+
 app.UseAuthorization();
+
+
 
 // Defines the default route and enables Razor Pages routing..
 app.MapControllerRoute(

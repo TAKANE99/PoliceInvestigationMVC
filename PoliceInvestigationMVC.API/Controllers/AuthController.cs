@@ -108,7 +108,9 @@ namespace PoliceInvestigationMVC.API.Controllers
             {
                 message = "Login successful.",
                 email = user.Email,
-                roles = roles,
+                roles = mustChangePassword
+                ? new List<string>()
+                : roles,
                 mustChangePassword = mustChangePassword,
                 token = tokenString
             });

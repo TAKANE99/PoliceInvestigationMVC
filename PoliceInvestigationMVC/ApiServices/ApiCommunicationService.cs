@@ -63,6 +63,24 @@ namespace PoliceInvestigationMVC.ApiServices
                 .ReadFromJsonAsync<ApiLoginResponseDto>();
         }
 
+        // Changes the logged-in user's temporary password through the API.
+        public async Task<HttpResponseMessage> ChangeTemporaryPasswordAsync(
+            string currentPassword,
+            string newPassword)
+        {
+            AddJwtToken();
+
+            var response = await _httpClient.PostAsJsonAsync(
+                "api/Auth/change-temporary-password",
+                new
+                {
+                    CurrentPassword = currentPassword,
+                    NewPassword = newPassword
+                });
+
+            return response;
+        }
+
 
         // Retrieve investigations from the API.
         // Administrators can optionally filter by investigating officer.

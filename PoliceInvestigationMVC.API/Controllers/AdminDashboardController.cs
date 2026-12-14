@@ -9,7 +9,6 @@ namespace PoliceInvestigationMVC.API.Controllers
     [ApiController]
     [Route("api/[controller]")]
     [Authorize(Roles = "Administrator")]
-    [ApiExplorerSettings(IgnoreApi = true)]
     public class AdminDashboardController : ControllerBase
     {
         private readonly ApplicationDbContext _context;

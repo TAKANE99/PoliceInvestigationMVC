@@ -1,8 +1,10 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PoliceInvestigationMVC.ApiServices;
 
 namespace PoliceInvestigationMVC.Controllers
 {
+    [Authorize(Roles = "Administrator")]
     public class PoliceStationsController : Controller
     {
         private readonly ApiCommunicationService _apiService;
