@@ -1,4 +1,4 @@
-@model PoliceInvestigationMVC.Models.PoliceStation
+@model PoliceInvestigationMVC.ViewModels.PoliceStationViewModel
 
 @{
     ViewData["Title"] = "Police Station Details";
@@ -85,8 +85,10 @@
                         <td>@officer.Name</td>
                         <td>@officer.Rank</td>
                         <td>
-                            <span class="badge bg-success">Registered</span>
-                        </td>
+                            <span class="badge bg-success">
+                                @officer.EmploymentStatus
+                           </span>
+                       </td>
                     </tr>
                 }
             </tbody>

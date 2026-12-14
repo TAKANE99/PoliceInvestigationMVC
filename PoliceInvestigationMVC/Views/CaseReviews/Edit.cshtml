@@ -1,4 +1,4 @@
-﻿@model PoliceInvestigationMVC.Models.CaseReview
+﻿@model PoliceInvestigationMVC.ViewModels.CaseReviewViewModel
 
 @{
     ViewData["Title"] = "Edit Case Review";
@@ -15,7 +15,7 @@
         <div class="mb-3">
             <label class="form-label">Case Number</label>
 
-            <input value="@Model.Investigation?.CaseNumber"
+            <input value="@Model.CaseNumber"
                    class="form-control"
                    readonly />
         </div>

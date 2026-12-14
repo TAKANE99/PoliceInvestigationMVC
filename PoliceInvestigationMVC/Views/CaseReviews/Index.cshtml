@@ -1,4 +1,4 @@
-﻿@model IEnumerable<PoliceInvestigationMVC.Models.CaseReview>
+﻿@model IEnumerable<PoliceInvestigationMVC.ViewModels.CaseReviewViewModel>
 
 @{
     ViewData["Title"] = "Case Reviews";
@@ -7,6 +7,13 @@
 <div class="container mt-4">
 
     <h2>Case Review Management</h2>
+
+    @if (TempData["ErrorMessage"] != null)
+{
+    <div class="alert alert-danger">
+        @TempData["ErrorMessage"]
+    </div>
+}
 
     <p>
         <a asp-action="Create" class="btn btn-primary">
@@ -30,7 +37,7 @@
             @foreach (var review in Model)
             {
                 <tr>
-                    <td>@review.Investigation?.CaseNumber</td>
+                    <td>@review.CaseNumber</td>
                     <td>@review.ReviewComments</td>
                     <td>@review.ReviewDate.ToString("dd/MM/yyyy")</td>
                     <td>@review.ReviewStatus</td>

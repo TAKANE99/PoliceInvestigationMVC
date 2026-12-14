@@ -1,8 +1,7 @@
-﻿
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Data;
+using PoliceInvestigationMVC.ApiServices;
+using PoliceInvestigationMVC.API.DTOs;
 using PoliceInvestigationMVC.Models;
 
 namespace PoliceInvestigationMVC.Controllers
@@ -10,97 +9,95 @@ namespace PoliceInvestigationMVC.Controllers
     // Manages police officer assignments to investigation teams.
     public class InvestigationOfficersController : Controller
     {
-        // Provides access to the application's database.
-        private readonly ApplicationDbContext _context;
+        private readonly ApiCommunicationService _api;
 
-        // Injects the database context into the controller.
-        public InvestigationOfficersController(ApplicationDbContext context)
+        public InvestigationOfficersController(
+            ApiCommunicationService api)
         {
-            _context = context;
+            _api = api;
         }
 
-        // Retrieves and displays all investigation team assignments with their related investigations and officers.
+        // Displays all investigation team assignments.
         public async Task<IActionResult> Index()
         {
-            var assignments = await _context.InvestigationOfficers
-                .Include(io => io.Investigation)
-                .Include(io => io.PoliceOfficer)
-                .ToListAsync();
+            var assignments =
+                await _api.GetInvestigationOfficerAssignmentsAsync();
 
-            return View(assignments);
+            var model = assignments.Select(a =>
+                MapToInvestigationOfficer(a)).ToList();
+
+            return View(model);
         }
 
-        // Displays the form for assigning a police officer to an investigation.
+        // Displays the form for assigning an officer.
         public async Task<IActionResult> Create()
         {
             await LoadDropdowns();
+
             return View();
         }
 
-        // Validates and saves a new police officer assignment to an investigation team.
+        // Creates a new investigation team assignment.
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Create(InvestigationOfficer assignment)
+        public async Task<IActionResult> Create(
+            InvestigationOfficer assignment)
         {
-            // Checks whether the selected investigation and police officer exist.
-            bool investigationExists = await _context.Investigations
-                .AnyAsync(i => i.Id == assignment.InvestigationId);
-            bool officerExists = await _context.PoliceOfficers
-                .AnyAsync(o => o.Id == assignment.PoliceOfficerId);
-
-            if (!investigationExists || !officerExists)
+            if (!ModelState.IsValid)
             {
-                ModelState.AddModelError("", "Please select a valid investigation and police officer.");
+                await LoadDropdowns();
+                return View(assignment);
             }
 
-            // Prevents the same police officer from being assigned to the same investigation more than once.
-            bool alreadyAssigned = await _context.InvestigationOfficers
-                .AnyAsync(io =>
-                    io.InvestigationId == assignment.InvestigationId &&
-                    io.PoliceOfficerId == assignment.PoliceOfficerId);
-
-            if (alreadyAssigned)
+            var dto = new CreateInvestigationOfficerDto
             {
-                ModelState.AddModelError("", "This officer is already assigned to this investigation.");
-            }
+                InvestigationId = assignment.InvestigationId,
+                PoliceOfficerId = assignment.PoliceOfficerId,
+                TeamRole = assignment.TeamRole
+            };
 
-            // Saves the assignment if all validation checks pass.
-            if (ModelState.IsValid)
+            try
             {
-                assignment.AssignedDate = DateTime.Now;
+                await _api.CreateInvestigationOfficerAssignmentAsync(dto);
 
-                _context.InvestigationOfficers.Add(assignment);
-                await _context.SaveChangesAsync();
+                TempData["SuccessMessage"] =
+                    "Police officer successfully assigned to the investigation.";
 
                 return RedirectToAction(nameof(Index));
             }
+            catch (HttpRequestException ex)
+            {
+                ModelState.AddModelError(
+                    string.Empty,
+                    ex.Message.Contains("already assigned",
+                        StringComparison.OrdinalIgnoreCase)
+                        ? "This officer is already assigned to this investigation."
+                        : ex.Message);
 
-            // Reloads dropdown lists if validation fails.
-            await LoadDropdowns();
-            return View(assignment);
+                await LoadDropdowns();
+                return View(assignment);
+            }
         }
 
-        // Retrieves an existing team assignment and displays the edit page.
-        // GET: Display the Edit Assignment page
-        public async Task<IActionResult> Edit(int investigationId, int policeOfficerId)
+        // Displays an existing assignment for editing.
+        public async Task<IActionResult> Edit(
+            int investigationId,
+            int policeOfficerId)
         {
-            var assignment = await _context.InvestigationOfficers
-                .Include(io => io.Investigation)
-                .Include(io => io.PoliceOfficer)
-                .FirstOrDefaultAsync(io =>
-                    io.InvestigationId == investigationId &&
-                    io.PoliceOfficerId == policeOfficerId);
+            var assignment =
+                await _api.GetInvestigationOfficerAssignmentAsync(
+                    investigationId,
+                    policeOfficerId);
 
             if (assignment == null)
             {
                 return NotFound();
             }
 
-            return View(assignment);
+            return View(MapToInvestigationOfficer(assignment));
         }
 
-        // Validates and updates the team role of an assigned police officer.
-        // POST: Save the updated team role
+        // Updates the team role of an assigned officer.
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Edit(
@@ -108,16 +105,6 @@ namespace PoliceInvestigationMVC.Controllers
             int policeOfficerId,
             string teamRole)
         {
-            var assignment = await _context.InvestigationOfficers
-                .FirstOrDefaultAsync(io =>
-                    io.InvestigationId == investigationId &&
-                    io.PoliceOfficerId == policeOfficerId);
-
-            if (assignment == null)
-            {
-                return NotFound();
-            }
-
             var allowedRoles = new[]
             {
                 "Team Leader",
@@ -128,66 +115,142 @@ namespace PoliceInvestigationMVC.Controllers
 
             if (!allowedRoles.Contains(teamRole))
             {
-                ModelState.AddModelError("teamRole", "Please select a valid team role.");
-                return View(assignment);
+                ModelState.AddModelError(
+                    "teamRole",
+                    "Please select a valid team role.");
+
+                var existing =
+                    await _api.GetInvestigationOfficerAssignmentAsync(
+                        investigationId,
+                        policeOfficerId);
+
+                if (existing == null)
+                {
+                    return NotFound();
+                }
+
+                return View(MapToInvestigationOfficer(existing));
             }
 
-            assignment.TeamRole = teamRole;
+            try
+            {
+                var dto = new UpdateInvestigationOfficerDto
+                {
+                    TeamRole = teamRole
+                };
 
-            await _context.SaveChangesAsync();
+                await _api.UpdateInvestigationOfficerAssignmentAsync(
+                    investigationId,
+                    policeOfficerId,
+                    dto);
 
-            return RedirectToAction(nameof(Index));
+                TempData["SuccessMessage"] =
+                    "Investigation team role successfully updated.";
+
+                return RedirectToAction(nameof(Index));
+            }
+            catch (HttpRequestException ex)
+            {
+                ModelState.AddModelError(string.Empty, ex.Message);
+
+                var existing =
+                    await _api.GetInvestigationOfficerAssignmentAsync(
+                        investigationId,
+                        policeOfficerId);
+
+                if (existing == null)
+                {
+                    return NotFound();
+                }
+
+                return View(MapToInvestigationOfficer(existing));
+            }
         }
 
-        // Displays an investigation team assignment before it is deleted.
-        // GET: Display the Delete confirmation page
-        public async Task<IActionResult> Delete(int investigationId, int policeOfficerId)
+        // Displays an assignment before removal.
+        public async Task<IActionResult> Delete(
+            int investigationId,
+            int policeOfficerId)
         {
-            var assignment = await _context.InvestigationOfficers
-                .Include(io => io.Investigation)
-                .Include(io => io.PoliceOfficer)
-                .FirstOrDefaultAsync(io =>
-                    io.InvestigationId == investigationId &&
-                    io.PoliceOfficerId == policeOfficerId);
+            var assignment =
+                await _api.GetInvestigationOfficerAssignmentAsync(
+                    investigationId,
+                    policeOfficerId);
 
             if (assignment == null)
             {
                 return NotFound();
             }
 
-            return View(assignment);
+            return View(MapToInvestigationOfficer(assignment));
         }
 
-        // Removes a police officer from the selected investigation team.
-        // POST: Remove the officer from the investigation team
+        // Removes an officer from the investigation team.
         [HttpPost, ActionName("Delete")]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> DeleteConfirmed(int investigationId, int policeOfficerId)
+        public async Task<IActionResult> DeleteConfirmed(
+            int investigationId,
+            int policeOfficerId)
         {
-            var assignment = await _context.InvestigationOfficers
-                .FindAsync(investigationId, policeOfficerId);
-
-            if (assignment != null)
+            try
             {
-                _context.InvestigationOfficers.Remove(assignment);
-                await _context.SaveChangesAsync();
+                await _api.DeleteInvestigationOfficerAssignmentAsync(
+                    investigationId,
+                    policeOfficerId);
+
+                TempData["SuccessMessage"] =
+                    "Police officer successfully removed from the investigation team.";
+            }
+            catch (HttpRequestException ex)
+            {
+                TempData["ErrorMessage"] = ex.Message;
             }
 
             return RedirectToAction(nameof(Index));
         }
 
-        // Loads investigations and police officers into their respective dropdown lists.
+        // Loads investigation and police officer dropdowns through the API.
         private async Task LoadDropdowns()
         {
+            var investigations = await _api.GetInvestigationsAsync();
+            var officers = await _api.GetPoliceOfficersAsync();
+
             ViewData["InvestigationId"] = new SelectList(
-                await _context.Investigations.ToListAsync(),
+                investigations,
                 "Id",
                 "CaseNumber");
 
             ViewData["PoliceOfficerId"] = new SelectList(
-                await _context.PoliceOfficers.ToListAsync(),
+                officers,
                 "Id",
                 "Name");
+        }
+
+        // Converts an API DTO into the existing MVC model
+        // so that the current Razor views remain unchanged.
+        private static InvestigationOfficer MapToInvestigationOfficer(
+            InvestigationOfficerDto dto)
+        {
+            return new InvestigationOfficer
+            {
+                InvestigationId = dto.InvestigationId,
+                PoliceOfficerId = dto.PoliceOfficerId,
+                TeamRole = dto.TeamRole,
+                AssignedDate = dto.AssignedDate,
+
+                Investigation = new Investigation
+                {
+                    Id = dto.InvestigationId,
+                    CaseNumber = dto.CaseNumber ?? string.Empty,
+                    Title = dto.InvestigationTitle ?? string.Empty
+                },
+
+                PoliceOfficer = new PoliceOfficer
+                {
+                    Id = dto.PoliceOfficerId,
+                    Name = dto.PoliceOfficerName ?? string.Empty
+                }
+            };
         }
     }
 }

@@ -1,54 +1,54 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Data;
-using System.Security.Claims;
+using PoliceInvestigationMVC.ApiServices;
+using PoliceInvestigationMVC.Models;
 
 namespace PoliceInvestigationMVC.Controllers
 {
-    // Only logged-in Police Officers can access this dashboard.
     [Authorize(Roles = "PoliceOfficer")]
     public class OfficerDashboardController : Controller
     {
-        private readonly ApplicationDbContext _context;
+        private readonly ApiCommunicationService _api;
 
-        public OfficerDashboardController(ApplicationDbContext context)
+        public OfficerDashboardController(ApiCommunicationService api)
         {
-            _context = context;
+            _api = api;
         }
 
-        // Displays only the investigations assigned to the logged-in officer.
         public async Task<IActionResult> Index()
         {
-            // Get the ID of the currently logged-in account.
-            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            // Retrieve the logged-in officer's dashboard from the API.
+            var dashboard = await _api.GetOfficerDashboardAsync();
 
-            // Find the officer profile linked to that account.
-            var officer = await _context.PoliceOfficers
-                .Include(o => o.Station)
-                .FirstOrDefaultAsync(o => o.ApplicationUserId == userId);
+            // Populate the dashboard information expected by the view.
+            ViewBag.OfficerName = dashboard.OfficerName;
+            ViewBag.ServiceNumber = dashboard.ServiceNumber;
+            ViewBag.Rank = dashboard.Rank;
+            ViewBag.StationName = dashboard.StationName;
+            ViewBag.ContactNumber = dashboard.ContactNumber;
+            ViewBag.Email = dashboard.Email;
 
-            // Stop if the account is not linked to an officer profile.
-            if (officer == null)
-            {
-                return Forbid();
-            }
+            ViewBag.TotalCases = dashboard.TotalCases;
+            ViewBag.OpenCases = dashboard.OpenCases;
+            ViewBag.ClosedCases = dashboard.ClosedCases;
 
-            // Retrieve only investigations assigned to this officer.
-            var investigations = await _context.Investigations
-                .Where(i => i.InvestigatingOfficerId == officer.Id)
-                .OrderByDescending(i => i.DateCreated)
-                .ToListAsync();
-
-            ViewBag.OfficerName = officer.Name;
-            ViewBag.ServiceNumber = officer.ServiceNumber;
-            ViewBag.Rank = officer.Rank;
-            ViewBag.StationName = officer.Station?.Name;
-            ViewBag.ContactNumber = officer.ContactNumber;
-            ViewBag.Email = officer.Email;
-            ViewBag.TotalCases = investigations.Count;
-            ViewBag.OpenCases = investigations.Count(i => i.Status == "Open");
-            ViewBag.ClosedCases = investigations.Count(i => i.Status == "Closed");
+            // Convert the API DTOs into the existing MVC Investigation model.
+            var investigations = dashboard.Investigations.Select(i =>
+                new Investigation
+                {
+                    Id = i.Id,
+                    CaseNumber = i.CaseNumber,
+                    Title = i.Title,
+                    Description = i.Description,
+                    Complainant = i.Complainant,
+                    CrimeCategory = i.CrimeCategory,
+                    Status = i.Status,
+                    IsReviewed = i.IsReviewed,
+                    CaseType = i.CaseType,
+                    Priority = i.Priority,
+                    DateCreated = i.DateCreated,
+                    InvestigatingOfficerId = i.InvestigatingOfficerId
+                }).ToList();
 
             return View(investigations);
         }

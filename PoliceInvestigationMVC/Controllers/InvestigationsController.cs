@@ -2,9 +2,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.EntityFrameworkCore;
 using PoliceInvestigationMVC.ApiServices;
-using PoliceInvestigationMVC.Data;
 using PoliceInvestigationMVC.Exceptions;
 using PoliceInvestigationMVC.Models;
 using System;
@@ -15,33 +13,15 @@ using System.Linq;
 [Authorize(Roles = "Administrator,PoliceOfficer")]
 public class InvestigationsController : Controller
 {
-    // Initializes the controller and provides access to the application database.
-    private readonly ApplicationDbContext _context;
     private readonly ApiCommunicationService _apiCommunicationService;
     private readonly string[] _crimeCategories = {
         "Theft", "Robbery","Assault","Murder","Fraud","Housebreaking",
         "Drug-related offence","Other" };
 
     public InvestigationsController(
-    ApplicationDbContext context,
     ApiCommunicationService apiCommunicationService)
     {
-        _context = context;
         _apiCommunicationService = apiCommunicationService;
-    }
-
-    private async Task<PoliceOfficer?> GetLoggedInOfficerAsync()
-    {
-        var userId = User.FindFirst(
-            System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-
-        if (string.IsNullOrEmpty(userId))
-        {
-            return null;
-        }
-
-        return await _context.PoliceOfficers
-            .FirstOrDefaultAsync(o => o.ApplicationUserId == userId);
     }
 
     // Retrieves investigations through the API.
@@ -75,15 +55,7 @@ public class InvestigationsController : Controller
             return View(investigations);
         }
 
-        // Identify the logged-in police officer.
-        var officer = await GetLoggedInOfficerAsync();
-
-        if (officer == null)
-        {
-            return Forbid();
-        }
-
-        // The API identifies the logged-in officer using the JWT
+        // The API identifies the logged-in officer from the JWT
         // and returns only investigations assigned to that officer.
         var officerApiInvestigations = await _apiCommunicationService
             .GetInvestigationsAsync();
@@ -687,13 +659,7 @@ public class InvestigationsController : Controller
 
         return RedirectToAction(nameof(Index));
     }
-
-    // Checks whether an investigation exists in the database using its ID.
-    private bool InvestigationExists(int? id)
-    {
-        return _context.Investigations.Any(e => e.Id == id);
-    }
-
+        
     // Provides investigation summaries and statistics using LINQ queries.
     //Returns a summary of investigations.
     public async Task<IActionResult> CaseSummary()

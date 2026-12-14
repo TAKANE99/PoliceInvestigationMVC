@@ -1,213 +1,163 @@
-// Licensed to the .NET Foundation under one or more agreements.
-// The .NET Foundation licenses this file to you under the MIT license.
-
-
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using Microsoft.Extensions.Logging;
 using PoliceInvestigationMVC.ApiServices;
-using PoliceInvestigationMVC.Data;
-using System;
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
-using System.Linq;
-using System.Threading.Tasks;
-using System.Diagnostics;
+using System.Security.Claims;
 
 namespace PoliceInvestigationMVC.Areas.Identity.Pages.Account;
 
 public class LoginModel : PageModel
 {
-    private readonly SignInManager<ApplicationUser> _signInManager;
     private readonly ILogger<LoginModel> _logger;
     private readonly ApiCommunicationService _apiCommunicationService;
 
-    public LoginModel(SignInManager<ApplicationUser> signInManager, 
-        ILogger<LoginModel> logger, 
+    public LoginModel(
+        ILogger<LoginModel> logger,
         ApiCommunicationService apiCommunicationService)
     {
-        _signInManager = signInManager;
         _logger = logger;
         _apiCommunicationService = apiCommunicationService;
     }
 
-    /// <summary>
-    ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-    ///     directly from your code. This API may change or be removed in future releases.
-    /// </summary>
     [BindProperty]
     public InputModel Input { get; set; } = default!;
 
-    /// <summary>
-    ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-    ///     directly from your code. This API may change or be removed in future releases.
-    /// </summary>
-    public IList<AuthenticationScheme>? ExternalLogins { get; set; }
-
-    /// <summary>
-    ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-    ///     directly from your code. This API may change or be removed in future releases.
-    /// </summary>
     public string? ReturnUrl { get; set; }
 
-    /// <summary>
-    ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-    ///     directly from your code. This API may change or be removed in future releases.
-    /// </summary>
+    public IList<AuthenticationScheme> ExternalLogins { get; set; }
+        = new List<AuthenticationScheme>();
+
     [TempData]
     public string? ErrorMessage { get; set; }
 
-    /// <summary>
-    ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-    ///     directly from your code. This API may change or be removed in future releases.
-    /// </summary>
     public class InputModel
     {
-        /// <summary>
-        ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-        ///     directly from your code. This API may change or be removed in future releases.
-        /// </summary>
         [Required]
         [EmailAddress]
-        public string Email { get; set; } = default!;
+        public string Email { get; set; } = string.Empty;
 
-        /// <summary>
-        ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-        ///     directly from your code. This API may change or be removed in future releases.
-        /// </summary>
         [Required]
         [DataType(DataType.Password)]
-        public string Password { get; set; } = default!;
+        public string Password { get; set; } = string.Empty;
 
-        /// <summary>
-        ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
-        ///     directly from your code. This API may change or be removed in future releases.
-        /// </summary>
         [Display(Name = "Remember me?")]
         public bool RememberMe { get; set; }
     }
 
-    public async Task OnGetAsync(string? returnUrl = null)
+    public void OnGet(string? returnUrl = null)
     {
         if (!string.IsNullOrEmpty(ErrorMessage))
         {
             ModelState.AddModelError(string.Empty, ErrorMessage);
         }
 
-        returnUrl ??= Url.Content("~/");
-
-        // Clear the existing external cookie to ensure a clean login process
-        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-
-        ExternalLogins = (await _signInManager.GetExternalAuthenticationSchemesAsync()).ToList();
-
-        ReturnUrl = returnUrl;
+        ReturnUrl = returnUrl ?? Url.Content("~/");
     }
 
     public async Task<IActionResult> OnPostAsync(string? returnUrl = null)
     {
         returnUrl ??= Url.Content("~/");
+        ReturnUrl = returnUrl;
 
-        ExternalLogins = (await _signInManager.GetExternalAuthenticationSchemesAsync()).ToList();
-
-        if (ModelState.IsValid)
+        if (!ModelState.IsValid)
         {
-            // This doesn't count login failures towards account lockout
-            // To enable password failures to trigger account lockout, set lockoutOnFailure: true
-            var result = await _signInManager.PasswordSignInAsync(Input.Email, Input.Password, Input.RememberMe, lockoutOnFailure: false);
-
-            if (result.Succeeded)
-            {
-                System.Diagnostics.Debug.WriteLine("LOGIN HANDLER: Password sign-in succeeded.");
-
-                // Request a JWT token from the API.
-                var apiLogin = await _apiCommunicationService.LoginAsync(
-                    Input.Email,
-                    Input.Password);
-
-                System.Diagnostics.Debug.WriteLine(
-                    $"LOGIN HANDLER: API response received: {apiLogin != null}");
-
-                System.Diagnostics.Debug.WriteLine(
-                    $"LOGIN HANDLER: API token received: {!string.IsNullOrWhiteSpace(apiLogin?.Token)}");
-
-                // LOGIN DIAGNOSTIC
-                Debug.WriteLine("========== LOGIN DIAGNOSTIC ==========");
-
-                Debug.WriteLine($"API response received: {apiLogin != null}");
-
-                Debug.WriteLine(
-                    $"API token available: {!string.IsNullOrWhiteSpace(apiLogin?.Token)}");
-
-                Debug.WriteLine($"MVC Session ID: {HttpContext.Session.Id}");
-
-                Debug.WriteLine(
-                    $"JWT saved: {!string.IsNullOrWhiteSpace(HttpContext.Session.GetString("JWToken"))}");
-
-                Debug.WriteLine("======================================");
-
-                // Ensure that the API successfully authenticated the user.
-                if (apiLogin == null || string.IsNullOrWhiteSpace(apiLogin.Token))
-                {
-                    // Sign out of MVC if API authentication fails.
-                    await _signInManager.SignOutAsync();
-
-                    ModelState.AddModelError(
-                        string.Empty,
-                        "Login was unsuccessful. The API could not authenticate your account.");
-
-                    return Page();
-                }
-
-                // Store the JWT token securely in the server-side session.
-                HttpContext.Session.SetString("JWToken", apiLogin.Token);
-
-                await HttpContext.Session.CommitAsync();
-
-                _logger.LogInformation(
-                    "LOGIN SESSION - Session ID: {SessionId}, JWT available: {TokenAvailable}",
-                    HttpContext.Session.Id,
-                    !string.IsNullOrWhiteSpace(HttpContext.Session.GetString("JWToken")));
-
-                var savedToken = HttpContext.Session.GetString("JWToken");
-
-                _logger.LogInformation(
-                    "JWT session check after login: {TokenSaved}",
-                    !string.IsNullOrWhiteSpace(savedToken));
-
-                // Store the user's API roles in the session.
-                HttpContext.Session.SetString(
-                    "UserRoles",
-                    string.Join(",", apiLogin.Roles));
-
-                // Explicitly commit the session before redirecting.
-                await HttpContext.Session.CommitAsync();
-
-                _logger.LogInformation("User logged in successfully.");
-
-                return LocalRedirect(returnUrl);
-            }
-            if (result.RequiresTwoFactor)
-            {
-                return RedirectToPage("./LoginWith2fa", new { ReturnUrl = returnUrl, RememberMe = Input.RememberMe });
-            }
-            if (result.IsLockedOut)
-            {
-                _logger.LogWarning("User account locked out.");
-                return RedirectToPage("./Lockout");
-            }
-            else
-            {
-                ModelState.AddModelError(string.Empty, "Invalid login attempt.");
-                return Page();
-            }
+            return Page();
         }
 
-        // If we got this far, something failed, redisplay form
-        return Page();
+        try
+        {
+            // Authenticate the user through the API.
+            var apiLogin = await _apiCommunicationService.LoginAsync(
+                Input.Email,
+                Input.Password);
+
+            if (apiLogin == null ||
+                string.IsNullOrWhiteSpace(apiLogin.Token) ||
+                string.IsNullOrWhiteSpace(apiLogin.Email) ||
+                apiLogin.Roles == null ||
+                !apiLogin.Roles.Any())
+            {
+                ModelState.AddModelError(
+                    string.Empty,
+                    "Invalid email or password, or your account has no assigned role.");
+
+                return Page();
+            }
+
+            // Build the MVC authenticated identity from the API response.
+            var claims = new List<Claim>
+            {
+                new Claim(ClaimTypes.Name, apiLogin.Email),
+                new Claim(ClaimTypes.Email, apiLogin.Email)
+            };
+
+            foreach (var role in apiLogin.Roles.Distinct())
+            {
+                claims.Add(new Claim(ClaimTypes.Role, role));
+            }
+
+            var identity = new ClaimsIdentity(
+                claims,
+                IdentityConstants.ApplicationScheme);
+
+            var principal = new ClaimsPrincipal(identity);
+
+            var authenticationProperties = new AuthenticationProperties
+            {
+                IsPersistent = Input.RememberMe,
+                AllowRefresh = true,
+                ExpiresUtc = DateTimeOffset.UtcNow.AddHours(1)
+            };
+
+            // Create the MVC authentication cookie.
+            await HttpContext.SignInAsync(
+                IdentityConstants.ApplicationScheme,
+                principal,
+                authenticationProperties);
+
+            // Store the API JWT for subsequent API requests.
+            HttpContext.Session.SetString("JWToken", apiLogin.Token);
+
+            HttpContext.Session.SetString(
+                "UserRoles",
+                string.Join(",", apiLogin.Roles));
+
+            // Store whether the user must change their temporary password.
+            HttpContext.Session.SetString(
+                "MustChangePassword",
+                apiLogin.MustChangePassword.ToString());
+
+            await HttpContext.Session.CommitAsync();
+
+            _logger.LogInformation(
+                "User {Email} logged in through the API.",
+                apiLogin.Email);
+
+            // Force users with temporary passwords to the password-change page.
+            if (apiLogin.MustChangePassword)
+            {
+                return LocalRedirect(
+                    "/Identity/Account/ChangeTemporaryPassword");
+            }
+
+            if (!Url.IsLocalUrl(returnUrl))
+            {
+                returnUrl = Url.Content("~/");
+            }
+
+            return LocalRedirect(returnUrl);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(ex, "API login request failed.");
+
+            ModelState.AddModelError(
+                string.Empty,
+                "The authentication service is currently unavailable. Please try again.");
+
+            return Page();
+        }
     }
 }

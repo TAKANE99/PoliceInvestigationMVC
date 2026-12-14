@@ -1,4 +1,4 @@
-﻿@model PoliceInvestigationMVC.Models.CaseReview
+﻿@model PoliceInvestigationMVC.ViewModels.CaseReviewViewModel
 
 @{
     ViewData["Title"] = "Delete Case Review";
@@ -16,7 +16,7 @@
 
         <dt class="col-sm-3">Case Number</dt>
         <dd class="col-sm-9">
-            @Model.Investigation?.CaseNumber
+            @Model.CaseNumber
         </dd>
 
         <dt class="col-sm-3">Review Comments</dt>

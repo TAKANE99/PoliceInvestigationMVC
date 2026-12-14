@@ -1,92 +1,68 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Data;
-using PoliceInvestigationMVC.Models;
+using PoliceInvestigationMVC.ApiServices;
+using PoliceInvestigationMVC.ViewModels;
+using System.Net;
+using System.Text.Json;
 
 namespace PoliceInvestigationMVC.Controllers
 {
-    // Manages case reviews and their relationship with investigations.
     public class CaseReviewsController : Controller
     {
-        // Provides access to the application's database.
-        private readonly ApplicationDbContext _context;
+        private readonly ApiCommunicationService _apiService;
 
-        // Injects the database context into the controller.
-        public CaseReviewsController(ApplicationDbContext context)
+        public CaseReviewsController(ApiCommunicationService apiService)
         {
-            _context = context;
+            _apiService = apiService;
         }
 
-        // Retrieves and displays all case reviews together with their investigations.
-        // GET: Display all case reviews
+        // Displays all case reviews.
         public async Task<IActionResult> Index()
         {
-            var reviews = await _context.CaseReviews
-                .Include(r => r.Investigation)
-                .ToListAsync();
+            var reviews = await _apiService.GetCaseReviewsAsync();
 
             return View(reviews);
         }
 
-        // Displays the form for creating a new case review.
-        // GET: Display the Create Review form
+        // Displays the Create Case Review form.
         public async Task<IActionResult> Create()
         {
-            await LoadInvestigations();
-            return View();
+            await LoadInvestigationsAsync();
+
+            return View(new CaseReviewViewModel());
         }
-        // Validates and saves a new case review while ensuring the investigation does not already have a review.
-        // POST: Save a new case review
+
+        // Creates a new case review through the API.
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Create(CaseReview review)
+        public async Task<IActionResult> Create(CaseReviewViewModel review)
         {
-            // Checks whether the selected investigation exists in the database.
-            bool investigationExists = await _context.Investigations
-                .AnyAsync(i => i.Id == review.InvestigationId);
-
-            if (!investigationExists)
-            {
-                ModelState.AddModelError(
-                    "InvestigationId",
-                    "Please select a valid investigation.");
-            }
-
-            // Checks whether the selected investigation already has a case review.
-            bool reviewExists = await _context.CaseReviews
-                .AnyAsync(r => r.InvestigationId == review.InvestigationId);
-
-            if (reviewExists)
-            {
-                ModelState.AddModelError(
-                    "InvestigationId",
-                    "This investigation already has a review.");
-            }
-
-            // Saves the review if all validation checks pass.
             if (ModelState.IsValid)
             {
-                review.ReviewDate = DateTime.Now;
+                var response =
+                    await _apiService.CreateCaseReviewAsync(review);
 
-                _context.CaseReviews.Add(review);
-                await _context.SaveChangesAsync();
+                if (response.IsSuccessStatusCode)
+                {
+                    return RedirectToAction(nameof(Index));
+                }
 
-                return RedirectToAction(nameof(Index));
+                var error = await ReadApiErrorAsync(response);
+
+                ModelState.AddModelError(
+                    nameof(review.InvestigationId),
+                    error);
             }
 
-            // Reloads the investigation dropdown if validation fails.
-            await LoadInvestigations();
+            await LoadInvestigationsAsync(review.InvestigationId);
+
             return View(review);
         }
 
-        // Retrieves the selected case review and displays its edit page.
-        // GET: Display the Edit Case Review page
+        // Displays the Edit Case Review form.
         public async Task<IActionResult> Edit(int id)
         {
-            var review = await _context.CaseReviews
-                .Include(r => r.Investigation)
-                .FirstOrDefaultAsync(r => r.Id == id);
+            var review = await _apiService.GetCaseReviewByIdAsync(id);
 
             if (review == null)
             {
@@ -96,11 +72,12 @@ namespace PoliceInvestigationMVC.Controllers
             return View(review);
         }
 
-        // Validates and updates the comments and status of an existing case review.
-        // POST: Save changes to an existing review
+        // Updates an existing case review through the API.
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Edit(int id, CaseReview review)
+        public async Task<IActionResult> Edit(
+            int id,
+            CaseReviewViewModel review)
         {
             if (id != review.Id)
             {
@@ -112,30 +89,30 @@ namespace PoliceInvestigationMVC.Controllers
                 return View(review);
             }
 
-            // Retrieves the existing review before updating its information.
-            var existingReview = await _context.CaseReviews
-                .FindAsync(id);
+            var response =
+                await _apiService.UpdateCaseReviewAsync(id, review);
 
-            if (existingReview == null)
+            if (response.StatusCode == HttpStatusCode.NotFound)
             {
                 return NotFound();
             }
 
-            existingReview.ReviewComments = review.ReviewComments;
-            existingReview.ReviewStatus = review.ReviewStatus;
+            if (response.IsSuccessStatusCode)
+            {
+                return RedirectToAction(nameof(Index));
+            }
 
-            await _context.SaveChangesAsync();
+            ModelState.AddModelError(
+                string.Empty,
+                await ReadApiErrorAsync(response));
 
-            return RedirectToAction(nameof(Index));
+            return View(review);
         }
 
-        // Displays the selected case review before deletion.
-        // GET: Display Delete confirmation page
+        // Displays a case review before deletion.
         public async Task<IActionResult> Delete(int id)
         {
-            var review = await _context.CaseReviews
-                .Include(r => r.Investigation)
-                .FirstOrDefaultAsync(r => r.Id == id);
+            var review = await _apiService.GetCaseReviewByIdAsync(id);
 
             if (review == null)
             {
@@ -145,30 +122,76 @@ namespace PoliceInvestigationMVC.Controllers
             return View(review);
         }
 
-        // Removes the selected case review from the database.
-        // POST: Delete the case review
+        // Deletes a case review through the API.
         [HttpPost, ActionName("Delete")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> DeleteConfirmed(int id)
         {
-            var review = await _context.CaseReviews.FindAsync(id);
+            var response =
+                await _apiService.DeleteCaseReviewAsync(id);
 
-            if (review != null)
+            if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                _context.CaseReviews.Remove(review);
-                await _context.SaveChangesAsync();
+                return NotFound();
             }
+
+            if (response.IsSuccessStatusCode)
+            {
+                return RedirectToAction(nameof(Index));
+            }
+
+            TempData["ErrorMessage"] = await ReadApiErrorAsync(response);
 
             return RedirectToAction(nameof(Index));
         }
 
-        // Loads registered investigations into the dropdown using their case numbers.
-        private async Task LoadInvestigations()
+        // Loads investigation case numbers for the Create dropdown.
+        private async Task LoadInvestigationsAsync(
+            int? selectedInvestigationId = null)
         {
+            var investigations =
+                await _apiService.GetInvestigationsAsync();
+
             ViewData["InvestigationId"] = new SelectList(
-                await _context.Investigations.ToListAsync(),
+                investigations,
                 "Id",
-                "CaseNumber");
+                "CaseNumber",
+                selectedInvestigationId);
+        }
+
+        // Reads an error message returned by the API.
+        private static async Task<string> ReadApiErrorAsync(
+            HttpResponseMessage response)
+        {
+            var content =
+                await response.Content.ReadAsStringAsync();
+
+            try
+            {
+                using var document = JsonDocument.Parse(content);
+
+                if (document.RootElement.TryGetProperty(
+                    "message", out var message))
+                {
+                    return message.GetString()
+                        ?? "The request could not be completed.";
+                }
+
+                if (document.RootElement.TryGetProperty(
+                    "title", out var title))
+                {
+                    return title.GetString()
+                        ?? "The request could not be completed.";
+                }
+            }
+            catch (JsonException)
+            {
+                // The API did not return a JSON error response.
+            }
+
+            return string.IsNullOrWhiteSpace(content)
+                ? $"The request failed with status {(int)response.StatusCode}."
+                : content;
         }
     }
 }

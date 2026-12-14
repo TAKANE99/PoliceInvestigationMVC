@@ -6,6 +6,7 @@ using PoliceInvestigationMVC.Data;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.ComponentModel.DataAnnotations;
 
 namespace PoliceInvestigationMVC.API.Controllers
 {
@@ -13,10 +14,12 @@ namespace PoliceInvestigationMVC.API.Controllers
     [Route("api/[controller]")]
     public class AuthController : ControllerBase
     {
+        private const string MustChangePasswordClaim =
+            "MustChangePassword";
+
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly IConfiguration _configuration;
 
-        // Inject Identity user management and JWT configuration.
         public AuthController(
             UserManager<ApplicationUser> userManager,
             IConfiguration configuration)
@@ -25,19 +28,16 @@ namespace PoliceInvestigationMVC.API.Controllers
             _configuration = configuration;
         }
 
-        // Allows an existing user to log in and receive a JWT token.
+        // POST: api/Auth/login
         [AllowAnonymous]
         [HttpPost("login")]
         public async Task<IActionResult> Login(LoginDto dto)
         {
-            // Reject invalid login input.
             if (!ModelState.IsValid)
                 return BadRequest(ModelState);
 
-            // Find the account using the submitted email.
             var user = await _userManager.FindByEmailAsync(dto.Email);
 
-            // Return the same error for an unknown email or incorrect password.
             if (user == null ||
                 !await _userManager.CheckPasswordAsync(user, dto.Password))
             {
@@ -47,69 +47,171 @@ namespace PoliceInvestigationMVC.API.Controllers
                 });
             }
 
-            // Get the roles assigned to the authenticated user.
             var roles = await _userManager.GetRolesAsync(user);
 
-            // Users without a role are not allowed to access the API.
             if (!roles.Any())
             {
                 return Forbid();
             }
 
-            // Add user identity and role information to the token.
+            var userClaims = await _userManager.GetClaimsAsync(user);
+
+            bool mustChangePassword = userClaims.Any(c =>
+                c.Type == MustChangePasswordClaim &&
+                c.Value == "true");
+
             var claims = new List<Claim>
             {
                 new Claim(ClaimTypes.NameIdentifier, user.Id),
-                new Claim(ClaimTypes.Email, dto.Email)
+                new Claim(ClaimTypes.Name, user.Email ?? dto.Email),
+                new Claim(ClaimTypes.Email, user.Email ?? dto.Email)
             };
 
-            // Include each role so the API can apply role-based access.
-            foreach (var role in roles)
+            if (mustChangePassword)
             {
-                claims.Add(new Claim(ClaimTypes.Role, role));
+                // Temporary login token: no Administrator or
+                // PoliceOfficer role claims are included.
+                claims.Add(new Claim(
+                    MustChangePasswordClaim, "true"));
+            }
+            else
+            {
+                // Normal access is granted only after the
+                // temporary password has been changed.
+                foreach (var role in roles)
+                {
+                    claims.Add(new Claim(ClaimTypes.Role, role));
+                }
             }
 
-            // Create the signing key from the configured secret.
-            var key = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(
-                    _configuration["Jwt:Key"]!));
+            var jwtKey = _configuration["Jwt:Key"]
+                ?? throw new InvalidOperationException(
+                    "JWT signing key is missing.");
 
-            // Sign the token to prevent tampering.
+            var key = new SymmetricSecurityKey(
+                Encoding.UTF8.GetBytes(jwtKey));
+
             var credentials = new SigningCredentials(
                 key, SecurityAlgorithms.HmacSha256);
 
-            // Create a JWT that expires after one hour.
             var token = new JwtSecurityToken(
                 issuer: _configuration["Jwt:Issuer"],
                 audience: _configuration["Jwt:Audience"],
                 claims: claims,
                 expires: DateTime.UtcNow.AddHours(1),
-                signingCredentials: credentials
-            );
+                signingCredentials: credentials);
 
-            // Convert the token into a string for the client.
             var tokenString =
                 new JwtSecurityTokenHandler().WriteToken(token);
 
-            // Return the token and user role information after login.
             return Ok(new
             {
                 message = "Login successful.",
-                email = dto.Email,
+                email = user.Email,
                 roles = roles,
+                mustChangePassword = mustChangePassword,
                 token = tokenString
+            });
+        }
+
+        // POST: api/Auth/change-temporary-password
+        [Authorize]
+        [HttpPost("change-temporary-password")]
+        public async Task<IActionResult> ChangeTemporaryPassword(
+            ChangeTemporaryPasswordDto dto)
+        {
+            if (!ModelState.IsValid)
+                return BadRequest(ModelState);
+
+            var userId = User.FindFirstValue(
+                ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized(new
+                {
+                    message = "Unable to identify the logged-in user."
+                });
+            }
+
+            var user = await _userManager.FindByIdAsync(userId);
+
+            if (user == null)
+            {
+                return NotFound(new
+                {
+                    message = "User account not found."
+                });
+            }
+
+            var userClaims = await _userManager.GetClaimsAsync(user);
+
+            bool mustChangePassword = userClaims.Any(c =>
+                c.Type == MustChangePasswordClaim &&
+                c.Value == "true");
+
+            if (!mustChangePassword)
+            {
+                return BadRequest(new
+                {
+                    message = "This account does not require a temporary password change."
+                });
+            }
+
+            var result = await _userManager.ChangePasswordAsync(
+                user,
+                dto.CurrentPassword,
+                dto.NewPassword);
+
+            if (!result.Succeeded)
+            {
+                return BadRequest(new
+                {
+                    message = "Unable to change the password.",
+                    errors = result.Errors.Select(e => e.Description)
+                });
+            }
+
+            var temporaryPasswordClaim = userClaims.First(c =>
+                c.Type == MustChangePasswordClaim &&
+                c.Value == "true");
+
+            var removeClaimResult = await _userManager.RemoveClaimAsync(
+                user,
+                temporaryPasswordClaim);
+
+            if (!removeClaimResult.Succeeded)
+            {
+                return StatusCode(500, new
+                {
+                    message = "The password was changed, but the temporary access restriction could not be removed. Please contact the Administrator."
+                });
+            }
+
+            return Ok(new
+            {
+                message = "Password changed successfully. Please log in again using your new password."
             });
         }
     }
 
-    // Defines and validates the information required for login.
     public class LoginDto
     {
-        [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.EmailAddress]
+        [Required]
+        [EmailAddress]
         public string Email { get; set; } = string.Empty;
 
-        [System.ComponentModel.DataAnnotations.Required]
+        [Required]
         public string Password { get; set; } = string.Empty;
+    }
+
+    public class ChangeTemporaryPasswordDto
+    {
+        [Required]
+        public string CurrentPassword { get; set; } = string.Empty;
+
+        [Required]
+        [StringLength(100, MinimumLength = 8)]
+        public string NewPassword { get; set; } = string.Empty;
     }
 }

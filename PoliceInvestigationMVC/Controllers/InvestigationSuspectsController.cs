@@ -1,180 +1,138 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Data;
+using PoliceInvestigationMVC.ApiServices;
+using PoliceInvestigationMVC.API.DTOs;
 using PoliceInvestigationMVC.Models;
-using Microsoft.AspNetCore.Authorization;
+using System.Net;
 
 namespace PoliceInvestigationMVC.Controllers
 {
     [Authorize(Roles = "Administrator,PoliceOfficer")]
     public class InvestigationSuspectsController : Controller
     {
-        private readonly ApplicationDbContext _context;
+        private readonly ApiCommunicationService _apiService;
 
-        public InvestigationSuspectsController(ApplicationDbContext context)
+        public InvestigationSuspectsController(
+            ApiCommunicationService apiService)
         {
-            _context = context;
+            _apiService = apiService;
         }
 
-        // Finds the police officer linked to the logged-in account.
-        private async Task<PoliceOfficer?> GetLoggedInOfficerAsync()
+        // Converts the API DTO into the MVC model used by the views.
+        private static InvestigationSuspect MapToModel(
+            InvestigationSuspectDto dto)
         {
-            var userId = User.FindFirst(
-                System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-
-            if (string.IsNullOrEmpty(userId))
+            return new InvestigationSuspect
             {
-                return null;
-            }
-
-            return await _context.PoliceOfficers
-                .FirstOrDefaultAsync(o => o.ApplicationUserId == userId);
-        }
-
-        // Displays all suspected persons.
-        public async Task<IActionResult> Index(string searchString)
-        {
-            var suspects = _context.InvestigationSuspects
-                .Include(s => s.Investigation)
-                .AsQueryable();
-
-            // Administrators can view all suspect records.
-            if (User.IsInRole("Administrator"))
-            {
-                // No additional filtering required.
-            }
-            else
-            {
-                // Officers can only view suspects linked to their assigned cases.
-                var officer = await GetLoggedInOfficerAsync();
-
-                if (officer == null)
+                Id = dto.Id,
+                InvestigationId = dto.InvestigationId,
+                Investigation = new Investigation
                 {
-                    return Forbid();
-                }
+                    Id = dto.InvestigationId,
+                    CaseNumber = dto.CaseNumber ?? "Not available"
+                },
+                FullName = dto.FullName,
+                IDNumber = dto.IDNumber,
+                ContactNumber = dto.ContactNumber,
+                PhysicalDescription = dto.PhysicalDescription,
+                IdentificationStatus = dto.IdentificationStatus,
+                ArrestStatus = dto.ArrestStatus,
+                IdentificationMethod = dto.IdentificationMethod,
+                Notes = dto.Notes,
+                DateRecorded = dto.DateRecorded,
+                IDPhotoFileName = dto.IDPhotoFileName,
+                IDCopyFileName = dto.IDCopyFileName
+            };
+        }
 
-                suspects = suspects.Where(s =>
-                    s.Investigation != null &&
-                    s.Investigation.InvestigatingOfficerId == officer.Id);
-            }
-
-            // Search by suspect name, ID number or investigation case number.
-            if (!string.IsNullOrWhiteSpace(searchString))
+        // Displays suspects returned by the API.
+        public async Task<IActionResult> Index(string? searchString)
+        {
+            try
             {
-                suspects = suspects.Where(s =>
-                    (s.FullName != null && s.FullName.Contains(searchString)) ||
-                    (s.IDNumber != null && s.IDNumber.Contains(searchString)) ||
-                    (s.Investigation != null &&
-                     s.Investigation.CaseNumber.Contains(searchString)));
+                var suspects = await _apiService
+                    .GetInvestigationSuspectsAsync(searchString);
+
+                ViewData["CurrentFilter"] = searchString;
+
+                return View(suspects.Select(MapToModel).ToList());
             }
-
-            ViewData["CurrentFilter"] = searchString;
-
-            return View(await suspects.ToListAsync());
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return View("AccessDenied");
+            }
         }
 
         // Displays suspects linked to a specific investigation.
-        public async Task<IActionResult> ByInvestigation(int investigationId)
+        public async Task<IActionResult> ByInvestigation(
+            int investigationId)
         {
-            var investigation = await _context.Investigations
-                .FirstOrDefaultAsync(i => i.Id == investigationId);
-
-            if (investigation == null)
+            try
             {
-                return NotFound();
-            }
+                var investigation = await _apiService
+                    .GetInvestigationByIdAsync(investigationId);
 
-            // Officers can only access their assigned investigations.
-            if (User.IsInRole("PoliceOfficer"))
+                if (investigation == null)
+                    return NotFound();
+
+                var suspects = await _apiService
+                    .GetSuspectsByInvestigationAsync(investigationId);
+
+                ViewBag.CaseNumber = investigation.CaseNumber;
+                ViewBag.InvestigationId = investigationId;
+
+                return View(suspects.Select(MapToModel).ToList());
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
             {
-                var officer = await GetLoggedInOfficerAsync();
-
-                if (officer == null)
-                {
-                    return Forbid();
-                }
-
-                if (investigation.InvestigatingOfficerId != officer.Id)
-                {
-                    return Forbid();
-                }
+                return View("AccessDenied");
             }
-
-            var suspects = await _context.InvestigationSuspects
-                .Where(s => s.InvestigationId == investigationId)
-                .Include(s => s.Investigation)
-                .ToListAsync();
-
-            ViewBag.CaseNumber = investigation.CaseNumber;
-            ViewBag.InvestigationId = investigationId;
-
-            return View(suspects);
         }
 
-        // Displays the details of a selected suspect.
+        // Displays details of one suspect.
         public async Task<IActionResult> Details(int? id)
         {
             if (id == null)
-            {
                 return NotFound();
-            }
 
-            var suspect = await _context.InvestigationSuspects
-                .Include(s => s.Investigation)
-                .FirstOrDefaultAsync(s => s.Id == id);
-
-            if (suspect == null)
+            try
             {
-                return NotFound();
-            }
+                var suspect = await _apiService
+                    .GetInvestigationSuspectByIdAsync(id.Value);
 
-            // Officers can only view suspects linked to their assigned cases.
-            if (User.IsInRole("PoliceOfficer"))
+                if (suspect == null)
+                    return NotFound();
+
+                return View(MapToModel(suspect));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
             {
-                var officer = await GetLoggedInOfficerAsync();
-
-                if (officer == null)
-                {
-                    return Forbid();
-                }
-
-                if (suspect.Investigation?.InvestigatingOfficerId != officer.Id)
-                {
-                    return Forbid();
-                }
+                return View("AccessDenied");
             }
-
-            return View(suspect);
         }
 
-        // Loads the registration form.
+        // Loads the suspect registration form.
         [Authorize(Roles = "PoliceOfficer")]
         public async Task<IActionResult> Create(int? investigationId)
         {
-            var officer = await GetLoggedInOfficerAsync();
-
-            if (officer == null)
+            try
             {
-                return Forbid();
+                await PopulateInvestigationsAsync(investigationId);
+
+                return View(new InvestigationSuspect());
             }
-
-            // Load only investigations assigned to this officer.
-            var investigations = await _context.Investigations
-                .Where(i => i.InvestigatingOfficerId == officer.Id)
-                .OrderBy(i => i.CaseNumber)
-                .ToListAsync();
-
-            ViewData["InvestigationId"] = new SelectList(
-                investigations,
-                "Id",
-                "CaseNumber",
-                investigationId);
-
-            return View();
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return View("AccessDenied");
+            }
         }
 
-        // Saves a new suspected person.
+        // Registers a new suspect through the API.
         [Authorize(Roles = "PoliceOfficer")]
         [HttpPost]
         [ValidateAntiForgeryToken]
@@ -183,175 +141,101 @@ namespace PoliceInvestigationMVC.Controllers
             IFormFile? idPhoto,
             IFormFile? idCopy)
         {
-            // Identify the logged-in Police Officer.
-            var officer = await GetLoggedInOfficerAsync();
+            ValidateUploadedFiles(idPhoto, idCopy);
 
-            if (officer == null)
+            if (!ModelState.IsValid)
             {
-                return Forbid();
+                await PopulateInvestigationsAsync(
+                    suspect.InvestigationId);
+
+                return View(suspect);
             }
 
-            // Confirm that the selected investigation belongs to this officer.
-            var assignedInvestigation = await _context.Investigations
-                .FirstOrDefaultAsync(i =>
-                    i.Id == suspect.InvestigationId &&
-                    i.InvestigatingOfficerId == officer.Id);
-
-            if (assignedInvestigation == null)
+            var dto = new CreateInvestigationSuspectDto
             {
-                return Forbid();
-            }
+                InvestigationId = suspect.InvestigationId,
+                FullName = suspect.FullName,
+                IDNumber = suspect.IDNumber,
+                ContactNumber = suspect.ContactNumber,
+                PhysicalDescription = suspect.PhysicalDescription,
+                IdentificationStatus = suspect.IdentificationStatus,
+                ArrestStatus = suspect.ArrestStatus,
+                IdentificationMethod = suspect.IdentificationMethod,
+                Notes = suspect.Notes,
+                IDPhoto = idPhoto,
+                IDCopy = idCopy
+            };
 
-            // Allowed file formats.
-            var photoExtensions = new[] { ".jpg", ".jpeg", ".png" };
-            var documentExtensions = new[] { ".jpg", ".jpeg", ".png", ".pdf" };
-
-            const long maxFileSize = 10 * 1024 * 1024;
-
-            // Validate the suspect's photograph.
-            if (idPhoto != null && idPhoto.Length > 0)
+            try
             {
-                var extension = Path.GetExtension(idPhoto.FileName)
-                    .ToLowerInvariant();
+                var result = await _apiService
+                    .CreateInvestigationSuspectAsync(dto);
 
-                if (!photoExtensions.Contains(extension))
+                if (result == null)
                 {
                     ModelState.AddModelError(
-                        "idPhoto",
-                        "The photograph must be JPG, JPEG or PNG.");
-                }
-                else if (idPhoto.Length > maxFileSize)
-                {
-                    ModelState.AddModelError(
-                        "idPhoto",
-                        "The photograph cannot exceed 10 MB.");
-                }
-            }
+                        string.Empty,
+                        "The suspect could not be registered.");
 
-            // Validate the identity document.
-            if (idCopy != null && idCopy.Length > 0)
-            {
-                var extension = Path.GetExtension(idCopy.FileName)
-                    .ToLowerInvariant();
+                    await PopulateInvestigationsAsync(
+                        suspect.InvestigationId);
 
-                if (!documentExtensions.Contains(extension))
-                {
-                    ModelState.AddModelError(
-                        "idCopy",
-                        "The ID copy must be JPG, JPEG, PNG or PDF.");
-                }
-                else if (idCopy.Length > maxFileSize)
-                {
-                    ModelState.AddModelError(
-                        "idCopy",
-                        "The ID copy cannot exceed 10 MB.");
-                }
-            }
-
-            if (ModelState.IsValid)
-            {
-                // Save the suspect record first.
-                _context.InvestigationSuspects.Add(suspect);
-                await _context.SaveChangesAsync();
-
-                // Create the private upload folder.
-                var uploadFolder = Path.Combine(
-                    Directory.GetCurrentDirectory(),
-                    "App_Data",
-                    "SuspectDocuments");
-
-                Directory.CreateDirectory(uploadFolder);
-
-                // Save the suspect photograph.
-                if (idPhoto != null && idPhoto.Length > 0)
-                {
-                    var extension = Path.GetExtension(idPhoto.FileName)
-                        .ToLowerInvariant();
-
-                    var storedFileName = $"{Guid.NewGuid()}{extension}";
-                    var fullPath = Path.Combine(uploadFolder, storedFileName);
-
-                    using (var stream = new FileStream(fullPath, FileMode.Create))
-                    {
-                        await idPhoto.CopyToAsync(stream);
-                    }
-
-                    suspect.IDPhotoFileName = Path.GetFileName(idPhoto.FileName);
-                    suspect.IDPhotoFilePath = Path.Combine(
-                        "App_Data",
-                        "SuspectDocuments",
-                        storedFileName);
+                    return View(suspect);
                 }
 
-                // Save the identity document copy.
-                if (idCopy != null && idCopy.Length > 0)
-                {
-                    var extension = Path.GetExtension(idCopy.FileName)
-                        .ToLowerInvariant();
-
-                    var storedFileName = $"{Guid.NewGuid()}{extension}";
-                    var fullPath = Path.Combine(uploadFolder, storedFileName);
-
-                    using (var stream = new FileStream(fullPath, FileMode.Create))
-                    {
-                        await idCopy.CopyToAsync(stream);
-                    }
-
-                    suspect.IDCopyFileName = Path.GetFileName(idCopy.FileName);
-                    suspect.IDCopyFilePath = Path.Combine(
-                        "App_Data",
-                        "SuspectDocuments",
-                        storedFileName);
-                }
-
-                // Save the uploaded file information.
-                await _context.SaveChangesAsync();
+                TempData["SuccessMessage"] =
+                    "Suspect successfully registered.";
 
                 return RedirectToAction(nameof(Index));
             }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return View("AccessDenied");
+            }
+            catch (HttpRequestException)
+            {
+                ModelState.AddModelError(
+                    string.Empty,
+                    "The API could not register the suspect. Please check the information and try again.");
 
-            await PopulateInvestigationsAsync(suspect.InvestigationId);
+                await PopulateInvestigationsAsync(
+                    suspect.InvestigationId);
 
-            return View(suspect);
+                return View(suspect);
+            }
         }
 
-        // Loads the edit form.
+        // Loads an existing suspect for editing.
         [Authorize(Roles = "PoliceOfficer")]
         public async Task<IActionResult> Edit(int? id)
         {
             if (id == null)
-            {
                 return NotFound();
-            }
 
-            var suspect = await _context.InvestigationSuspects
-                .Include(s => s.Investigation)
-                .FirstOrDefaultAsync(s => s.Id == id);
-
-            if (suspect == null)
+            try
             {
-                return NotFound();
+                var dto = await _apiService
+                    .GetInvestigationSuspectByIdAsync(id.Value);
+
+                if (dto == null)
+                    return NotFound();
+
+                var suspect = MapToModel(dto);
+
+                await PopulateInvestigationsAsync(
+                    suspect.InvestigationId);
+
+                return View(suspect);
             }
-
-            var officer = await GetLoggedInOfficerAsync();
-
-            if (officer == null)
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
             {
-                return Forbid();
+                return View("AccessDenied");
             }
-
-            // Confirm that the suspect belongs to an assigned investigation.
-            if (suspect.Investigation?.InvestigatingOfficerId != officer.Id)
-            {
-                return Forbid();
-            }
-
-            await PopulateInvestigationsAsync(suspect.InvestigationId);
-
-            return View(suspect);
         }
 
-        // Updates an existing suspected person.
+        // Updates an existing suspect through the API.
         [Authorize(Roles = "PoliceOfficer")]
         [HttpPost]
         [ValidateAntiForgeryToken]
@@ -364,39 +248,151 @@ namespace PoliceInvestigationMVC.Controllers
             if (id != suspect.Id)
                 return NotFound();
 
-            var existingSuspect = await _context.InvestigationSuspects
-    .Include(s => s.Investigation)
-    .FirstOrDefaultAsync(s => s.Id == id);
+            ValidateUploadedFiles(idPhoto, idCopy);
 
-            if (existingSuspect == null)
+            InvestigationSuspectDto? existing;
+
+            try
             {
+                existing = await _apiService
+                    .GetInvestigationSuspectByIdAsync(id);
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return View("AccessDenied");
+            }
+
+            if (existing == null)
                 return NotFound();
-            }
 
-            // Identify the logged-in Police Officer.
-            var officer = await GetLoggedInOfficerAsync();
+            // Preserve the original investigation and uploaded documents.
+            suspect.InvestigationId = existing.InvestigationId;
+            suspect.IDPhotoFileName = existing.IDPhotoFileName;
+            suspect.IDCopyFileName = existing.IDCopyFileName;
 
-            if (officer == null)
-            {
-                return Forbid();
-            }
-
-            // Confirm that the suspect belongs to an investigation assigned to this officer.
-            if (existingSuspect.Investigation?.InvestigatingOfficerId != officer.Id)
-            {
-                return Forbid();
-            }
-
-            // Preserve the original investigation link.
-            suspect.InvestigationId = existingSuspect.InvestigationId;
             ModelState.Remove(nameof(InvestigationSuspect.InvestigationId));
 
-            var photoExtensions = new[] { ".jpg", ".jpeg", ".png" };
-            var documentExtensions = new[] { ".jpg", ".jpeg", ".png", ".pdf" };
+            if (!ModelState.IsValid)
+            {
+                await PopulateInvestigationsAsync(
+                    suspect.InvestigationId);
+
+                return View(suspect);
+            }
+
+            var dto = new UpdateInvestigationSuspectDto
+            {
+                FullName = suspect.FullName,
+                IDNumber = suspect.IDNumber,
+                ContactNumber = suspect.ContactNumber,
+                PhysicalDescription = suspect.PhysicalDescription,
+                IdentificationStatus = suspect.IdentificationStatus,
+                ArrestStatus = suspect.ArrestStatus,
+                IdentificationMethod = suspect.IdentificationMethod,
+                Notes = suspect.Notes,
+                IDPhoto = idPhoto,
+                IDCopy = idCopy
+            };
+
+            try
+            {
+                var updated = await _apiService
+                    .UpdateInvestigationSuspectAsync(id, dto);
+
+                if (updated == null)
+                    return NotFound();
+
+                TempData["SuccessMessage"] =
+                    "Suspect information successfully updated.";
+
+                return RedirectToAction(nameof(Index));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return View("AccessDenied");
+            }
+            catch (HttpRequestException)
+            {
+                ModelState.AddModelError(
+                    string.Empty,
+                    "The API could not update the suspect. Please try again.");
+
+                await PopulateInvestigationsAsync(
+                    suspect.InvestigationId);
+
+                return View(suspect);
+            }
+        }
+
+        // Deletion remains prohibited.
+        public async Task<IActionResult> Delete(int? id)
+        {
+            if (id == null)
+                return NotFound();
+
+            try
+            {
+                var suspect = await _apiService
+                    .GetInvestigationSuspectByIdAsync(id.Value);
+
+                if (suspect == null)
+                    return NotFound();
+
+                TempData["ErrorMessage"] =
+                    "Deletion is not permitted. Suspect records must be retained for investigation history and accountability.";
+
+                return RedirectToAction(nameof(Index));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return View("AccessDenied");
+            }
+        }
+
+        [HttpPost, ActionName("Delete")]
+        [ValidateAntiForgeryToken]
+        public IActionResult DeleteConfirmed(int id)
+        {
+            TempData["ErrorMessage"] =
+                "Deletion is not permitted. Suspect records must be retained for investigation history and accountability.";
+
+            return RedirectToAction(nameof(Index));
+        }
+
+        // Loads investigation options from the API.
+        private async Task PopulateInvestigationsAsync(
+            int? selectedId = null)
+        {
+            var investigations = await _apiService
+                .GetSuspectInvestigationDropdownAsync();
+
+            ViewData["InvestigationId"] = new SelectList(
+                investigations,
+                "Id",
+                "CaseNumber",
+                selectedId);
+        }
+
+        // Validates uploaded files before sending them to the API.
+        private void ValidateUploadedFiles(
+            IFormFile? idPhoto,
+            IFormFile? idCopy)
+        {
+            var photoExtensions = new[]
+            {
+                ".jpg", ".jpeg", ".png"
+            };
+
+            var documentExtensions = new[]
+            {
+                ".jpg", ".jpeg", ".png", ".pdf"
+            };
 
             const long maxFileSize = 10 * 1024 * 1024;
 
-            // Validate the replacement photograph.
             if (idPhoto != null && idPhoto.Length > 0)
             {
                 var extension = Path.GetExtension(idPhoto.FileName)
@@ -416,7 +412,6 @@ namespace PoliceInvestigationMVC.Controllers
                 }
             }
 
-            // Validate the replacement ID copy.
             if (idCopy != null && idCopy.Length > 0)
             {
                 var extension = Path.GetExtension(idCopy.FileName)
@@ -435,207 +430,72 @@ namespace PoliceInvestigationMVC.Controllers
                         "The ID copy cannot exceed 10 MB.");
                 }
             }
-
-            if (ModelState.IsValid)
-            {
-                // Update the suspect's information.
-                existingSuspect.FullName = suspect.FullName;
-                existingSuspect.IDNumber = suspect.IDNumber;
-                existingSuspect.ContactNumber = suspect.ContactNumber;
-                existingSuspect.PhysicalDescription = suspect.PhysicalDescription;
-                existingSuspect.IdentificationStatus = suspect.IdentificationStatus;
-                existingSuspect.ArrestStatus = suspect.ArrestStatus;
-                existingSuspect.IdentificationMethod = suspect.IdentificationMethod;
-                existingSuspect.Notes = suspect.Notes;
-
-                var uploadFolder = Path.Combine(
-                    Directory.GetCurrentDirectory(),
-                    "App_Data",
-                    "SuspectDocuments");
-
-                Directory.CreateDirectory(uploadFolder);
-
-                // Replace the photograph only if a new one was selected.
-                if (idPhoto != null && idPhoto.Length > 0)
-                {
-                    var extension = Path.GetExtension(idPhoto.FileName)
-                        .ToLowerInvariant();
-
-                    var storedFileName = $"{Guid.NewGuid()}{extension}";
-                    var fullPath = Path.Combine(uploadFolder, storedFileName);
-
-                    using (var stream = new FileStream(fullPath, FileMode.Create))
-                    {
-                        await idPhoto.CopyToAsync(stream);
-                    }
-
-                    existingSuspect.IDPhotoFileName =
-                        Path.GetFileName(idPhoto.FileName);
-
-                    existingSuspect.IDPhotoFilePath = Path.Combine(
-                        "App_Data",
-                        "SuspectDocuments",
-                        storedFileName);
-                }
-
-                // Replace the ID copy only if a new one was selected.
-                if (idCopy != null && idCopy.Length > 0)
-                {
-                    var extension = Path.GetExtension(idCopy.FileName)
-                        .ToLowerInvariant();
-
-                    var storedFileName = $"{Guid.NewGuid()}{extension}";
-                    var fullPath = Path.Combine(uploadFolder, storedFileName);
-
-                    using (var stream = new FileStream(fullPath, FileMode.Create))
-                    {
-                        await idCopy.CopyToAsync(stream);
-                    }
-
-                    existingSuspect.IDCopyFileName =
-                        Path.GetFileName(idCopy.FileName);
-
-                    existingSuspect.IDCopyFilePath = Path.Combine(
-                        "App_Data",
-                        "SuspectDocuments",
-                        storedFileName);
-                }
-
-                await _context.SaveChangesAsync();
-
-                return RedirectToAction(nameof(Index));
-            }
-
-            // Preserve existing document information if validation fails.
-            suspect.IDPhotoFileName = existingSuspect.IDPhotoFileName;
-            suspect.IDPhotoFilePath = existingSuspect.IDPhotoFilePath;
-            suspect.IDCopyFileName = existingSuspect.IDCopyFileName;
-            suspect.IDCopyFilePath = existingSuspect.IDCopyFilePath;
-
-            await PopulateInvestigationsAsync(suspect.InvestigationId);
-
-            return View(suspect);
         }
 
-        // Loads the delete confirmation page.
-        public async Task<IActionResult> Delete(int? id)
-        {
-            if (id == null)
-            {
-                return NotFound();
-            }
-
-            var suspect = await _context.InvestigationSuspects
-                .FirstOrDefaultAsync(s => s.Id == id);
-
-            if (suspect == null)
-            {
-                return NotFound();
-            }
-
-            TempData["ErrorMessage"] =
-                "Deletion is not permitted. Suspect records must be retained for investigation history and accountability.";
-
-            return RedirectToAction(nameof(Index));
-        }
-
-        // Deletes a suspected person.
-        [HttpPost, ActionName("Delete")]
-        [ValidateAntiForgeryToken]
-        public IActionResult DeleteConfirmed(int id)
-        {
-            TempData["ErrorMessage"] =
-                "Deletion is not permitted. Suspect records must be retained for investigation history and accountability.";
-
-            return RedirectToAction(nameof(Index));
-        }
-
-        // Populates the investigation dropdown.
-        private async Task PopulateInvestigationsAsync(int? selectedId = null)
-        {
-            if (User.IsInRole("Administrator"))
-            {
-                var allInvestigations = await _context.Investigations
-                    .OrderBy(i => i.CaseNumber)
-                    .ToListAsync();
-
-                ViewData["InvestigationId"] = new SelectList(
-                    allInvestigations,
-                    "Id",
-                    "CaseNumber",
-                    selectedId);
-            }
-            else
-            {
-                var officer = await GetLoggedInOfficerAsync();
-
-                if (officer == null)
-                {
-                    ViewData["InvestigationId"] = new SelectList(
-                        Enumerable.Empty<Investigation>(),
-                        "Id",
-                        "CaseNumber");
-
-                    return;
-                }
-
-                var assignedInvestigations = await _context.Investigations
-                    .Where(i => i.InvestigatingOfficerId == officer.Id)
-                    .OrderBy(i => i.CaseNumber)
-                    .ToListAsync();
-
-                ViewData["InvestigationId"] = new SelectList(
-                    assignedInvestigations,
-                    "Id",
-                    "CaseNumber",
-                    selectedId);
-            }
-        }
-
-        // Downloads the suspect's photograph.
+        // Downloads the suspect photograph through the API.
         [HttpGet]
         public async Task<IActionResult> DownloadIDPhoto(int id)
         {
-            var suspect = await _context.InvestigationSuspects
-                .FirstOrDefaultAsync(s => s.Id == id);
+            try
+            {
+                var suspect = await _apiService
+                    .GetInvestigationSuspectByIdAsync(id);
 
-            if (suspect == null || string.IsNullOrEmpty(suspect.IDPhotoFilePath))
-                return NotFound();
+                if (suspect == null ||
+                    string.IsNullOrEmpty(suspect.IDPhotoFileName))
+                {
+                    return NotFound();
+                }
 
-            var fullPath = Path.GetFullPath(Path.Combine(
-                Directory.GetCurrentDirectory(),
-                suspect.IDPhotoFilePath));
+                var fileBytes = await _apiService
+                    .DownloadSuspectPhotoAsync(id);
 
-            if (!System.IO.File.Exists(fullPath))
-                return NotFound();
+                if (fileBytes == null || fileBytes.Length == 0)
+                    return NotFound();
 
-            return PhysicalFile(
-                fullPath,
-                "application/octet-stream",
-                Path.GetFileName(suspect.IDPhotoFileName));
+                return File(
+                    fileBytes,
+                    "application/octet-stream",
+                    Path.GetFileName(suspect.IDPhotoFileName));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return View("AccessDenied");
+            }
         }
 
-        // Downloads the suspect's identity document copy.
+        // Downloads the suspect's identity document through the API.
         [HttpGet]
         public async Task<IActionResult> DownloadIDCopy(int id)
         {
-            var suspect = await _context.InvestigationSuspects
-                .FirstOrDefaultAsync(s => s.Id == id);
+            try
+            {
+                var suspect = await _apiService
+                    .GetInvestigationSuspectByIdAsync(id);
 
-            if (suspect == null || string.IsNullOrEmpty(suspect.IDCopyFilePath))
-                return NotFound();
+                if (suspect == null ||
+                    string.IsNullOrEmpty(suspect.IDCopyFileName))
+                {
+                    return NotFound();
+                }
 
-            var fullPath = Path.GetFullPath(Path.Combine(
-                Directory.GetCurrentDirectory(),
-                suspect.IDCopyFilePath));
+                var fileBytes = await _apiService
+                    .DownloadSuspectIDCopyAsync(id);
 
-            if (!System.IO.File.Exists(fullPath))
-                return NotFound();
+                if (fileBytes == null || fileBytes.Length == 0)
+                    return NotFound();
 
-            return PhysicalFile(
-                fullPath,
-                "application/octet-stream",
-                Path.GetFileName(suspect.IDCopyFileName));
+                return File(
+                    fileBytes,
+                    "application/octet-stream",
+                    Path.GetFileName(suspect.IDCopyFileName));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return View("AccessDenied");
+            }
         }
     }
 }

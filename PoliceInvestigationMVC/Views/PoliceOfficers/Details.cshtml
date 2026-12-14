@@ -1,4 +1,4 @@
-@model PoliceInvestigationMVC.Models.PoliceOfficer
+@model PoliceInvestigationMVC.ViewModels.PoliceOfficerViewModel
 
 @{
     ViewData["Title"] = "Police Officer Details";
@@ -46,7 +46,9 @@
                 <div class="col-md-6 mb-4">
                     <label class="text-muted fw-semibold">Assigned Police Station</label>
                     <div class="fs-5">
-                        @(Model.Station?.Name ?? "No station assigned")
+                        @(string.IsNullOrWhiteSpace(Model.StationName)
+                               ? "No station assigned"
+                               : Model.StationName)
                     </div>
                 </div>
 

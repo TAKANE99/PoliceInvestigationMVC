@@ -1,278 +1,232 @@
-
-using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Models;
-using PoliceInvestigationMVC.Data;
+using Microsoft.AspNetCore.Mvc.Rendering;
+using PoliceInvestigationMVC.ApiServices;
+using PoliceInvestigationMVC.ViewModels;
+using System.Net;
 
-public class PoliceOfficersController : Controller
+namespace PoliceInvestigationMVC.Controllers
 {
-    // Stores the database context to provide access to police officer records.
-    private readonly ApplicationDbContext _context;
-
-    // Receives the database context through dependency injection.
-    public PoliceOfficersController(ApplicationDbContext context)
+    public class PoliceOfficersController : Controller
     {
-        _context = context;
-    }
+        private readonly ApiCommunicationService _apiService;
 
-    // Retrieves police officers and their stations.
-    // If a station ID is provided, only officers from that station are displayed.
-    // GET: POLICEOFFICERS
-    public async Task<IActionResult> Index(int? stationId)
-    {
-        var policeOfficers = _context.PoliceOfficers
-            .Include(p => p.Station)
-            .AsQueryable();
-
-        if (stationId.HasValue)
+        public PoliceOfficersController(ApiCommunicationService apiService)
         {
-            policeOfficers = policeOfficers
-                .Where(p => p.StationId == stationId.Value);
-
-            var station = await _context.PoliceStations
-                .FirstOrDefaultAsync(s => s.Id == stationId.Value);
-
-            ViewBag.StationName = station?.Name;
+            _apiService = apiService;
         }
 
-        ViewBag.StationId = stationId;
-
-        return View(await policeOfficers.ToListAsync());
-    }
-
-    // Retrieves and displays the details of a selected police officer.
-    // GET: POLICEOFFICERS/Details/5
-    public async Task<IActionResult> Details(int? id)
-    {
-        if (id == null)
+        // Displays all officers, optionally filtered by station.
+        public async Task<IActionResult> Index(int? stationId)
         {
-            return NotFound();
+            var officers =
+                await _apiService.GetPoliceOfficersForManagementAsync(stationId);
+
+            ViewBag.StationId = stationId;
+
+            if (stationId.HasValue)
+            {
+                var stations = await _apiService.GetPoliceStationsAsync();
+
+                ViewBag.StationName = stations
+                    .FirstOrDefault(s => s.Id == stationId.Value)?.Name;
+            }
+
+            return View(officers);
         }
 
-        var policeofficer = await _context.PoliceOfficers
-            .Include(p => p.Station)
-            .FirstOrDefaultAsync(m => m.Id == id);
-
-        if (policeofficer == null)
+        // Displays one officer's details.
+        public async Task<IActionResult> Details(int? id)
         {
-            return NotFound();
-        }
-
-        return View(policeofficer);
-    }
-
-    // Displays the registration form and loads the police station dropdown.
-    // GET: POLICEOFFICERS/Create
-    public IActionResult Create()
-    {
-        ViewData["StationId"] = new SelectList(
-            _context.PoliceStations,
-            "Id",
-            "Name");
-
-        return View();
-    }
-
-    // Validates and saves a new police officer to the database.
-    // Also checks that the service number is not already registered.
-    // POST: POLICEOFFICERS/Create
-    [HttpPost]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Create(
-        [Bind("Id,ServiceNumber,Name,Rank,StationId,ContactNumber,Email,EmploymentStatus")]
-    PoliceOfficer policeofficer)
-    {
-        // Check whether the service number already exists
-        bool serviceNumberExists = await _context.PoliceOfficers
-            .AnyAsync(o => o.ServiceNumber == policeofficer.ServiceNumber);
-
-        if (serviceNumberExists)
-        {
-            ModelState.AddModelError(
-                "ServiceNumber",
-                "This service number is already registered.");
-        }
-
-        if (ModelState.IsValid)
-        {
-            _context.Add(policeofficer);
-            await _context.SaveChangesAsync();
-
-            return RedirectToAction(nameof(Index));
-        }
-
-        // Reload the police station dropdown if validation fails
-        ViewData["StationId"] = new SelectList(
-            _context.PoliceStations,
-            "Id",
-            "Name",
-            policeofficer.StationId);
-
-        return View(policeofficer);
-    }
-
-    // Retrieves an existing police officer for editing.
-    // GET: POLICEOFFICERS/Edit/5
-    public async Task<IActionResult> Edit(int? id)
-    {
-        if (id == null)
-        {
-            return NotFound();
-        }
-
-        var policeofficer = await _context.PoliceOfficers.FindAsync(id);
-        if (policeofficer == null)
-        {
-            return NotFound();
-        }
-        ViewData["StationId"] = new SelectList(
-        _context.PoliceStations,
-        "Id",
-        "Name",
-        policeofficer.StationId);
-
-        return View(policeofficer);
-    }
-
-    // Validates and updates police officer information in the database.
-    // Checks for duplicate service numbers and handles database concurrency.
-    // POST: POLICEOFFICERS/Edit/5
-    [HttpPost]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Edit(
-    int? id,
-    [Bind("Id,ServiceNumber,Name,Rank,StationId,ContactNumber,Email,EmploymentStatus")]
-    PoliceOfficer policeofficer)
-    {
-        if (id != policeofficer.Id)
-        {
-            return NotFound();
-        }
-
-        // Check whether the service number belongs to another officer.
-        bool serviceNumberExists = await _context.PoliceOfficers
-            .AnyAsync(o => o.ServiceNumber == policeofficer.ServiceNumber
-                        && o.Id != policeofficer.Id);
-
-        if (serviceNumberExists)
-        {
-            ModelState.AddModelError(
-                nameof(policeofficer.ServiceNumber),
-                "This service number is already registered.");
-        }
-
-        if (ModelState.IsValid)
-        {
-            var existingOfficer = await _context.PoliceOfficers
-                .FirstOrDefaultAsync(o => o.Id == policeofficer.Id);
-
-            if (existingOfficer == null)
+            if (id == null)
             {
                 return NotFound();
             }
 
-            // Update the existing officer's information.
-            existingOfficer.ServiceNumber = policeofficer.ServiceNumber;
-            existingOfficer.Name = policeofficer.Name;
-            existingOfficer.Rank = policeofficer.Rank;
-            existingOfficer.StationId = policeofficer.StationId;
-            existingOfficer.ContactNumber = policeofficer.ContactNumber;
-            existingOfficer.Email = policeofficer.Email;
-            existingOfficer.EmploymentStatus = policeofficer.EmploymentStatus;
+            var officer =
+                await _apiService.GetPoliceOfficerByIdAsync(id.Value);
 
-            try
+            if (officer == null)
             {
-                await _context.SaveChangesAsync();
-                return RedirectToAction(nameof(Index));
+                return NotFound();
             }
-            catch (DbUpdateConcurrencyException)
+
+            return View(officer);
+        }
+
+        // Displays the registration form.
+        public async Task<IActionResult> Create()
+        {
+            var officer = new PoliceOfficerViewModel
             {
-                if (!PoliceOfficerExists(policeofficer.Id))
+                EmploymentStatus = "Active"
+            };
+
+            await PopulateStationsAsync();
+
+            return View(officer);
+        }
+
+        // Registers a new officer and receives their login details.
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Create(PoliceOfficerViewModel officer)
+        {
+            if (ModelState.IsValid)
+            {
+                var result =
+                    await _apiService.CreatePoliceOfficerAsync(officer);
+
+                if (result.Success && result.Officer != null)
+                {
+                    TempData["CreatedOfficerName"] = result.Officer.Name;
+                    TempData["CreatedOfficerEmail"] = result.Officer.Email;
+                    TempData["CreatedOfficerRole"] = result.Officer.Role;
+                    TempData["CreatedOfficerServiceNumber"] =
+                        result.Officer.ServiceNumber;
+
+                    TempData["CreatedOfficerPassword"] =
+                        result.Officer.TemporaryPassword;
+
+                    TempData["OfficerCreatedMessage"] =
+                        result.Officer.Message;
+
+                    return RedirectToAction(nameof(Index));
+                }
+
+                ModelState.AddModelError(
+                    string.Empty,
+                    result.ErrorMessage ?? "Unable to register the officer.");
+            }
+
+            await PopulateStationsAsync(officer.StationId);
+
+            return View(officer);
+        }
+
+        // Displays the edit form.
+        public async Task<IActionResult> Edit(int? id)
+        {
+            if (id == null)
+            {
+                return NotFound();
+            }
+
+            var officer =
+                await _apiService.GetPoliceOfficerByIdAsync(id.Value);
+
+            if (officer == null)
+            {
+                return NotFound();
+            }
+
+            await PopulateStationsAsync(officer.StationId);
+
+            return View(officer);
+        }
+
+        // Updates officer information through the API.
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Edit(
+            int? id,
+            PoliceOfficerViewModel officer)
+        {
+            if (id != officer.Id)
+            {
+                return NotFound();
+            }
+
+            if (ModelState.IsValid)
+            {
+                var result =
+                    await _apiService.UpdatePoliceOfficerAsync(
+                        officer.Id, officer);
+
+                if (result.Success)
+                {
+                    return RedirectToAction(nameof(Index));
+                }
+
+                if (result.StatusCode == HttpStatusCode.NotFound)
                 {
                     return NotFound();
                 }
 
-                throw;
+                ModelState.AddModelError(
+                    string.Empty,
+                    result.ErrorMessage ?? "Unable to update the officer.");
             }
+
+            await PopulateStationsAsync(officer.StationId);
+
+            return View(officer);
         }
 
-        // Reload the station dropdown if validation fails.
-        ViewData["StationId"] = new SelectList(
-            _context.PoliceStations,
-            "Id",
-            "Name",
-            policeofficer.StationId);
-
-        return View(policeofficer);
-    }
-
-    // Retrieves and displays a police officer before deletion.
-    // GET: POLICEOFFICERS/Delete/5
-    public async Task<IActionResult> Delete(int? id)
-    {
-        if (id == null)
+        // Displays an officer before deletion.
+        public async Task<IActionResult> Delete(int? id)
         {
-            return NotFound();
+            if (id == null)
+            {
+                return NotFound();
+            }
+
+            var officer =
+                await _apiService.GetPoliceOfficerByIdAsync(id.Value);
+
+            if (officer == null)
+            {
+                return NotFound();
+            }
+
+            return View(officer);
         }
 
-        var policeofficer = await _context.PoliceOfficers
-            .Include(p => p.Station)
-            .FirstOrDefaultAsync(m => m.Id == id);
-        if (policeofficer == null)
+        // Deletes an officer through the API.
+        [HttpPost, ActionName("Delete")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> DeleteConfirmed(int? id)
         {
-            return NotFound();
+            if (id == null)
+            {
+                return NotFound();
+            }
+
+            var officer =
+                await _apiService.GetPoliceOfficerByIdAsync(id.Value);
+
+            if (officer == null)
+            {
+                return NotFound();
+            }
+
+            var result =
+                await _apiService.DeletePoliceOfficerAsync(id.Value);
+
+            if (result.Success)
+            {
+                return RedirectToAction(nameof(Index));
+            }
+
+            if (result.StatusCode == HttpStatusCode.NotFound)
+            {
+                return NotFound();
+            }
+
+            ViewBag.DeleteError = result.ErrorMessage;
+
+            return View("Delete", officer);
         }
 
-        return View(policeofficer);
-    }
-
-    // Checks whether the officer has investigation or team assignments
-    // before allowing the officer's record to be deleted.
-    [HttpPost, ActionName("Delete")]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> DeleteConfirmed(int? id)
-    {
-        if (id == null)
+        // Loads police stations for the Create and Edit dropdowns.
+        private async Task PopulateStationsAsync(int? selectedStationId = null)
         {
-            return NotFound();
+            var stations = await _apiService.GetPoliceStationsAsync();
+
+            ViewData["StationId"] = new SelectList(
+                stations,
+                "Id",
+                "Name",
+                selectedStationId);
         }
-
-        var policeofficer = await _context.PoliceOfficers
-            .Include(o => o.Station)
-            .Include(o => o.InvestigationOfficers)
-            .FirstOrDefaultAsync(o => o.Id == id);
-
-        if (policeofficer == null)
-        {
-            return NotFound();
-        }
-
-        // Check whether the officer is assigned to any investigations.
-        bool hasInvestigations = await _context.Investigations
-            .AnyAsync(i => i.InvestigatingOfficerId == id);
-
-        // Check whether the officer belongs to an investigation team.
-        bool hasTeamAssignments = policeofficer.InvestigationOfficers.Any();
-
-        if (hasInvestigations || hasTeamAssignments)
-        {
-            ViewBag.DeleteError =
-                "This officer cannot be deleted because they are assigned to investigations or investigation teams. Remove those assignments first.";
-
-            return View(policeofficer);
-        }
-
-        _context.PoliceOfficers.Remove(policeofficer);
-
-        await _context.SaveChangesAsync();
-
-        return RedirectToAction(nameof(Index));
-    }
-
-    // Checks whether a police officer exists using their ID.
-    private bool PoliceOfficerExists(int? id)
-    {
-        return _context.PoliceOfficers.Any(e => e.Id == id);
     }
 }

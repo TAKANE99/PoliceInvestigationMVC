@@ -1,7 +1,17 @@
-@model IEnumerable<PoliceInvestigationMVC.Models.PoliceOfficer>
+@model IEnumerable<PoliceInvestigationMVC.ViewModels.PoliceOfficerViewModel>
 
 @{
     ViewData["Title"] = "Police Officer Management";
+
+    var createdOfficerName = TempData["CreatedOfficerName"] as string;
+    var createdOfficerEmail = TempData["CreatedOfficerEmail"] as string;
+    var createdOfficerRole = TempData["CreatedOfficerRole"] as string;
+    var createdOfficerPassword = TempData["CreatedOfficerPassword"] as string;
+    var createdOfficerMessage = TempData["OfficerCreatedMessage"] as string;
+
+    bool showCreatedOfficer =
+        !string.IsNullOrWhiteSpace(createdOfficerEmail) &&
+        !string.IsNullOrWhiteSpace(createdOfficerPassword);
 }
 
 <div class="container-fluid py-4">
@@ -11,8 +21,125 @@
         <h1 style="color: #102b4e; font-weight: 600;">
             Police Officer Management
         </h1>
-
     </div>
+
+    @if (showCreatedOfficer)
+    {
+        <!-- Newly Created Officer Login Details -->
+        <div class="card shadow-sm border-0 mb-4"
+             style="border-top: 5px solid #198754 !important; border-radius: 10px;">
+
+            <div class="card-body p-4">
+
+                <div class="alert alert-success">
+                    <h5 class="mb-1">
+                        <i class="bi bi-check-circle-fill"></i>
+                        Officer Account Created Successfully
+                    </h5>
+
+                    <p class="mb-0">
+                        @(createdOfficerMessage ??
+                            "The Police Officer account has been created successfully.")
+                    </p>
+                </div>
+
+                <h4 style="color: #102b4e;">
+                    New Officer Login Details
+                </h4>
+
+                <p class="text-muted">
+                    Please provide these login details securely to the officer.
+                    This temporary password will only be displayed once.
+                </p>
+
+                <div class="row g-3">
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">
+                            Full Name
+                        </label>
+
+                        <input type="text"
+                               class="form-control"
+                               value="@createdOfficerName"
+                               readonly />
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">
+                            Service Number
+                        </label>
+
+                        <input type="text"
+                               class="form-control"
+                               value="@TempData["CreatedOfficerServiceNumber"]"
+                               readonly />
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">
+                            Login Email Address
+                        </label>
+
+                        <input type="text"
+                               class="form-control"
+                               id="officerEmail"
+                               value="@createdOfficerEmail"
+                               readonly />
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">
+                            Assigned Role
+                        </label>
+
+                        <input type="text"
+                               class="form-control"
+                               value="@createdOfficerRole"
+                               readonly />
+                    </div>
+
+                    <div class="col-md-12">
+                        <label class="form-label fw-semibold">
+                            Temporary Password
+                        </label>
+
+                        <div class="input-group">
+                            <input type="text"
+                                   class="form-control"
+                                   id="officerPassword"
+                                   value="@createdOfficerPassword"
+                                   readonly />
+
+                            <button type="button"
+                                    class="btn btn-outline-secondary"
+                                    id="copyPassword">
+                                <i class="bi bi-clipboard"></i>
+                                Copy Password
+                            </button>
+                        </div>
+                    </div>
+
+                </div>
+
+                <div class="mt-4">
+                    <button type="button"
+                            class="btn btn-success"
+                            id="copyLoginDetails">
+                        <i class="bi bi-clipboard-check"></i>
+                        Copy All Login Details
+                    </button>
+                </div>
+
+                <div class="alert alert-warning mt-3 mb-0">
+                    <strong>Security reminder:</strong>
+                    Keep these credentials confidential. The officer should
+                    change their temporary password after their first login.
+                </div>
+
+            </div>
+        </div>
+    }
 
     <!-- Registered Officers Card -->
     <div class="card shadow-sm border-0"
@@ -65,7 +192,9 @@
                                 <td>@item.ServiceNumber</td>
 
                                 <td>
-                                    @(item.Station?.Name ?? "No station assigned")
+                                    @(string.IsNullOrWhiteSpace(item.StationName)
+                                        ? "No station assigned"
+                                        : item.StationName)
                                 </td>
 
                                 <td>
@@ -74,7 +203,6 @@
                                        class="btn btn-sm btn-info text-dark">
                                         Details
                                     </a>
-
                                 </td>
                             </tr>
                         }
@@ -103,6 +231,7 @@
 
 @section Scripts {
     <script>
+        // Search registered officers.
         document.getElementById("officerSearch").addEventListener("keyup", function () {
 
             var searchValue = this.value.toLowerCase();
@@ -123,5 +252,44 @@
             document.getElementById("noSearchResults").style.display =
                 visibleCount === 0 && rows.length > 0 ? "block" : "none";
         });
+
+        // Copy temporary password.
+        const copyPasswordButton = document.getElementById("copyPassword");
+
+        if (copyPasswordButton) {
+            copyPasswordButton.addEventListener("click", async function () {
+
+                const password =
+                    document.getElementById("officerPassword").value;
+
+                await navigator.clipboard.writeText(password);
+
+                this.innerHTML = "Copied!";
+            });
+        }
+
+        // Copy all login details.
+        const copyLoginButton = document.getElementById("copyLoginDetails");
+
+        if (copyLoginButton) {
+            copyLoginButton.addEventListener("click", async function () {
+
+                const name = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(createdOfficerName));
+                const email = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(createdOfficerEmail));
+                const role = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(createdOfficerRole));
+                const password = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(createdOfficerPassword));
+
+                const loginDetails =
+                    "POLICE OFFICER LOGIN DETAILS\n\n" +
+                    "Full Name: " + name + "\n" +
+                    "Email: " + email + "\n" +
+                    "Role: " + role + "\n" +
+                    "Temporary Password: " + password;
+
+                await navigator.clipboard.writeText(loginDetails);
+
+                this.innerHTML = "Login Details Copied!";
+            });
+        }
     </script>
 }

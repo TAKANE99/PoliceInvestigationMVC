@@ -90,11 +90,10 @@
                {
                   <p class="mb-2">@Model.IDPhotoFileName</p>
 
-                <a asp-action="DownloadIDPhoto"
-                    asp-route-id="@Model.Id"
-                    class="btn btn-success btn-sm">
-                    Download Photograph
-                  </a>
+                        <a href="/InvestigationSuspects/DownloadIDPhoto/@Model.Id"
+                           class="btn btn-success btn-sm">
+                            Download Photograph
+                        </a>
                }
                 else
                {
@@ -111,11 +110,10 @@
                {
                     <p class="mb-2">@Model.IDCopyFileName</p>
 
-               <a asp-action="DownloadIDCopy"
-                  asp-route-id="@Model.Id"
-                  class="btn btn-success btn-sm">
-                     Download ID Copy
-               </a>
+                        <a href="/InvestigationSuspects/DownloadIDCopy/@Model.Id"
+                           class="btn btn-success btn-sm">
+                            Download ID Copy
+                        </a>
               }
               else
               {

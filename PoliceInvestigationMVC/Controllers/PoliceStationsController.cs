@@ -1,41 +1,40 @@
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Data;
+using PoliceInvestigationMVC.ApiServices;
 
-public class PoliceStationsController : Controller
+namespace PoliceInvestigationMVC.Controllers
 {
-    // Stores the database context to provide access to police officer records.
-    private readonly ApplicationDbContext _context;
-
-    // Receives the database context through dependency injection.
-    public PoliceStationsController(ApplicationDbContext context)
+    public class PoliceStationsController : Controller
     {
-        _context = context;
-    }
+        private readonly ApiCommunicationService _apiService;
 
-    // Displays all registered police stations.
-    public async Task<IActionResult> Index()
-    {
-        return View(await _context.PoliceStations.ToListAsync());
-    }
-
-    // Displays details of a selected police station.
-    public async Task<IActionResult> Details(int? id)
-    {
-        if (id == null)
+        public PoliceStationsController(ApiCommunicationService apiService)
         {
-            return NotFound();
+            _apiService = apiService;
         }
 
-        var policeStation = await _context.PoliceStations
-            .Include(s => s.PoliceOfficers)
-            .FirstOrDefaultAsync(s => s.Id == id);
-
-        if (policeStation == null)
+        public async Task<IActionResult> Index()
         {
-            return NotFound();
+            var stations = await _apiService.GetPoliceStationsAsync();
+
+            return View(stations);
         }
 
-        return View(policeStation);
+        public async Task<IActionResult> Details(int? id)
+        {
+            if (id == null)
+            {
+                return NotFound();
+            }
+
+            var policeStation =
+                await _apiService.GetPoliceStationByIdAsync(id.Value);
+
+            if (policeStation == null)
+            {
+                return NotFound();
+            }
+
+            return View(policeStation);
+        }
     }
 }

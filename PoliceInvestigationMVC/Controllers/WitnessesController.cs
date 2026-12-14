@@ -1,397 +1,365 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.EntityFrameworkCore;
-using PoliceInvestigationMVC.Data;
+using PoliceInvestigationMVC.API.DTOs;
+using PoliceInvestigationMVC.ApiServices;
 using PoliceInvestigationMVC.Models;
-using Microsoft.AspNetCore.Authorization;
+using System.Net;
 
-[Authorize(Roles = "Administrator,PoliceOfficer")]
-public class WitnessesController : Controller
+namespace PoliceInvestigationMVC.Controllers
 {
-    // Provides access to the application's database.
-    private readonly ApplicationDbContext _context;
-
-    // Injects the database context into the controller.
-    public WitnessesController(ApplicationDbContext context)
+    [Authorize(Roles = "Administrator,PoliceOfficer")]
+    public class WitnessesController : Controller
     {
-        _context = context;
-    }
+        private readonly ApiCommunicationService _apiService;
 
-    // Finds the police officer linked to the logged-in account.
-    private async Task<PoliceOfficer?> GetLoggedInOfficerAsync()
-    {
-        var userId = User.FindFirst(
-            System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-
-        if (string.IsNullOrEmpty(userId))
+        public WitnessesController(ApiCommunicationService apiService)
         {
-            return null;
+            _apiService = apiService;
         }
 
-        return await _context.PoliceOfficers
-            .FirstOrDefaultAsync(o => o.ApplicationUserId == userId);
-    }
-
-    // Loads investigations according to the logged-in user's role.
-    private async Task PopulateInvestigationsAsync(int? selectedId = null)
-    {
-        if (User.IsInRole("Administrator"))
+        // Convert the API DTO into the existing MVC model.
+        private static Witness MapWitness(WitnessDto dto)
         {
-            var allInvestigations = await _context.Investigations
-                .ToListAsync();
+            return new Witness
+            {
+                Id = dto.Id,
+                Name = dto.Name,
+                ContactInformation = dto.ContactInformation,
+                Statement = dto.Statement,
+                StatementDate = dto.StatementDate,
+                InvestigationId = dto.InvestigationId,
+                Investigation = new Investigation
+                {
+                    Id = dto.InvestigationId,
+                    CaseNumber = dto.CaseNumber ?? "Not available"
+                }
+            };
+        }
+
+        // Load investigation dropdown options through the API.
+        private async Task PopulateInvestigationsAsync(int? selectedId = null)
+        {
+            var investigations =
+                await _apiService.GetWitnessInvestigationDropdownAsync();
 
             ViewData["InvestigationId"] = new SelectList(
-                allInvestigations,
+                investigations,
                 "Id",
                 "CaseNumber",
                 selectedId);
         }
-        else
-        {
-            var officer = await GetLoggedInOfficerAsync();
 
-            if (officer == null)
+        // Display witnesses accessible to the logged-in user.
+        // GET: Witnesses
+        public async Task<IActionResult> Index(string? searchString)
+        {
+            try
             {
-                ViewData["InvestigationId"] = new SelectList(
-                    Enumerable.Empty<Investigation>(),
-                    "Id",
-                    "CaseNumber");
+                var witnessDtos =
+                    await _apiService.GetWitnessesAsync(searchString);
 
-                return;
+                var witnesses = witnessDtos
+                    .Select(MapWitness)
+                    .ToList();
+
+                ViewData["CurrentFilter"] = searchString;
+
+                return View(witnesses);
             }
-
-            var assignedInvestigations = await _context.Investigations
-                .Where(i => i.InvestigatingOfficerId == officer.Id)
-                .ToListAsync();
-
-            ViewData["InvestigationId"] = new SelectList(
-                assignedInvestigations,
-                "Id",
-                "CaseNumber",
-                selectedId);
-        }
-    }
-
-    // Displays all witnesses linked to a selected investigation.
-    // GET: Witnesses/ByInvestigation/5
-    public async Task<IActionResult> ByInvestigation(int investigationId)
-    {
-        var investigation = await _context.Investigations
-            .FirstOrDefaultAsync(i => i.Id == investigationId);
-
-        if (investigation == null)
-        {
-            return NotFound();
-        }
-
-        // Officers may only view witnesses for their assigned investigations.
-        if (User.IsInRole("PoliceOfficer"))
-        {
-            var officer = await GetLoggedInOfficerAsync();
-
-            if (officer == null)
-            {
-                return Forbid();
-            }
-
-            if (investigation.InvestigatingOfficerId != officer.Id)
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
             {
                 return Forbid();
             }
         }
 
-        // Load witnesses linked to the selected investigation.
-        var witnesses = await _context.Witnesses
-            .Include(w => w.Investigation)
-            .Where(w => w.InvestigationId == investigationId)
-            .ToListAsync();
-
-        ViewBag.CaseNumber = investigation.CaseNumber;
-        ViewBag.InvestigationId = investigationId;
-
-        return View("ByInvestigation", witnesses);
-    }
-
-    // Retrieves and displays all registered witnesses together with their investigations.
-    // GET: Witnesses
-    public async Task<IActionResult> Index(string searchString)
-    {
-        var witnesses = _context.Witnesses
-            .Include(w => w.Investigation)
-            .AsQueryable();
-
-        // Administrators can view all witnesses.
-        if (User.IsInRole("Administrator"))
+        // Display witnesses linked to a selected investigation.
+        // GET: Witnesses/ByInvestigation/5
+        public async Task<IActionResult> ByInvestigation(int investigationId)
         {
-            // No additional filtering required.
-        }
-        else
-        {
-            // Officers can only view witnesses linked to their assigned cases.
-            var officer = await GetLoggedInOfficerAsync();
+            try
+            {
+                var witnessDtos =
+                    await _apiService.GetWitnessesByInvestigationAsync(
+                        investigationId);
 
-            if (officer == null)
+                var witnesses = witnessDtos
+                    .Select(MapWitness)
+                    .ToList();
+
+                ViewBag.CaseNumber = witnesses.FirstOrDefault()
+                    ?.Investigation?.CaseNumber;
+
+                if (string.IsNullOrWhiteSpace(ViewBag.CaseNumber as string))
+                {
+                    var investigations =
+                        await _apiService.GetWitnessInvestigationDropdownAsync();
+
+                    ViewBag.CaseNumber = investigations
+                        .FirstOrDefault(i => i.Id == investigationId)
+                        ?.CaseNumber ?? "Not available";
+                }
+
+                ViewBag.InvestigationId = investigationId;
+
+                return View("ByInvestigation", witnesses);
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
             {
                 return Forbid();
             }
-
-            witnesses = witnesses.Where(w =>
-                w.Investigation != null &&
-                w.Investigation.InvestigatingOfficerId == officer.Id);
-        }
-
-        // Search by witness name, contact details or case number.
-        if (!string.IsNullOrWhiteSpace(searchString))
-        {
-            witnesses = witnesses.Where(w =>
-                w.Name.Contains(searchString) ||
-                w.ContactInformation.Contains(searchString) ||
-                (w.Investigation != null &&
-                 w.Investigation.CaseNumber.Contains(searchString)));
-        }
-
-        ViewData["CurrentFilter"] = searchString;
-
-        return View(await witnesses.ToListAsync());
-    }
-
-    // Displays the details of a selected witness.
-    // GET: Witnesses/Details/5
-    public async Task<IActionResult> Details(int? id)
-    {
-        if (id == null)
-        {
-            return NotFound();
-        }
-
-        var witness = await _context.Witnesses
-            .Include(w => w.Investigation)
-            .FirstOrDefaultAsync(w => w.Id == id);
-
-        if (witness == null)
-        {
-            return NotFound();
-        }
-
-        // Officers may only view witnesses linked to their assigned cases.
-        if (User.IsInRole("PoliceOfficer"))
-        {
-            var officer = await GetLoggedInOfficerAsync();
-
-            if (officer == null)
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.NotFound)
             {
-                return Forbid();
+                return NotFound();
             }
+        }
 
-            if (witness.Investigation?.InvestigatingOfficerId != officer.Id)
+        // Display one witness record.
+        // GET: Witnesses/Details/5
+        public async Task<IActionResult> Details(int? id)
+        {
+            if (id == null)
+                return NotFound();
+
+            try
+            {
+                var dto = await _apiService.GetWitnessByIdAsync(id.Value);
+
+                if (dto == null)
+                    return NotFound();
+
+                return View(MapWitness(dto));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
             {
                 return Forbid();
             }
         }
 
-        return View(witness);
-    }
+        // Display the witness registration form.
+        // GET: Witnesses/Create
+        [Authorize(Roles = "PoliceOfficer")]
+        public async Task<IActionResult> Create()
+        {
+            try
+            {
+                await PopulateInvestigationsAsync();
+                return View();
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return Forbid();
+            }
+        }
 
-    // Displays the form for registering a new witness.
-    // GET: Witnesses/Create
-    [Authorize(Roles = "PoliceOfficer")]
-    public async Task<IActionResult> Create()
-    {
-        var officer = await GetLoggedInOfficerAsync();
+        // Register a new witness through the API.
+        // POST: Witnesses/Create
+        [Authorize(Roles = "PoliceOfficer")]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Create(
+            [Bind("Name,ContactInformation,Statement,StatementDate,InvestigationId")]
+            Witness witness)
+        {
+            // The API sets the statement date automatically.
+            witness.StatementDate = DateTime.Today;
+            ModelState.Remove(nameof(Witness.StatementDate));
 
-        if (officer == null)
+            if (!ModelState.IsValid)
+            {
+                await PopulateInvestigationsAsync(witness.InvestigationId);
+                return View(witness);
+            }
+
+            try
+            {
+                var dto = new CreateWitnessDto
+                {
+                    Name = witness.Name,
+                    ContactInformation = witness.ContactInformation,
+                    Statement = witness.Statement,
+                    InvestigationId = witness.InvestigationId
+                };
+
+                var result = await _apiService.CreateWitnessAsync(dto);
+
+                if (result == null)
+                {
+                    ModelState.AddModelError(
+                        "",
+                        "The witness could not be registered.");
+
+                    await PopulateInvestigationsAsync(witness.InvestigationId);
+                    return View(witness);
+                }
+
+                TempData["SuccessMessage"] =
+                    "Witness registered successfully.";
+
+                return RedirectToAction(nameof(Index));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return Forbid();
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.BadRequest)
+            {
+                ModelState.AddModelError(
+                    "",
+                    "The witness details are invalid or the selected investigation is unavailable.");
+
+                await PopulateInvestigationsAsync(witness.InvestigationId);
+                return View(witness);
+            }
+        }
+
+        // Display the witness edit form.
+        // GET: Witnesses/Edit/5
+        [Authorize(Roles = "PoliceOfficer")]
+        public async Task<IActionResult> Edit(int? id)
+        {
+            if (id == null)
+                return NotFound();
+
+            try
+            {
+                var dto = await _apiService.GetWitnessByIdAsync(id.Value);
+
+                if (dto == null)
+                    return NotFound();
+
+                var witness = MapWitness(dto);
+
+                await PopulateInvestigationsAsync(witness.InvestigationId);
+
+                return View(witness);
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return Forbid();
+            }
+        }
+
+        // Update an existing witness through the API.
+        // POST: Witnesses/Edit/5
+        [Authorize(Roles = "PoliceOfficer")]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Edit(
+            int id,
+            [Bind("Id,Name,ContactInformation,Statement,StatementDate")]
+            Witness witness)
+        {
+            if (id != witness.Id)
+                return NotFound();
+
+            if (!ModelState.IsValid)
+            {
+                var existingDto =
+                    await _apiService.GetWitnessByIdAsync(id);
+
+                if (existingDto == null)
+                    return NotFound();
+
+                witness.InvestigationId = existingDto.InvestigationId;
+
+                await PopulateInvestigationsAsync(witness.InvestigationId);
+                return View(witness);
+            }
+
+            try
+            {
+                var existing =
+                    await _apiService.GetWitnessByIdAsync(id);
+
+                if (existing == null)
+                    return NotFound();
+
+                var dto = new UpdateWitnessDto
+                {
+                    Name = witness.Name,
+                    ContactInformation = witness.ContactInformation,
+                    Statement = witness.Statement,
+                    StatementDate = witness.StatementDate
+                };
+
+                var updated =
+                    await _apiService.UpdateWitnessAsync(id, dto);
+
+                if (!updated)
+                    return NotFound();
+
+                TempData["SuccessMessage"] =
+                    "Witness details updated successfully.";
+
+                return RedirectToAction(nameof(Index));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return Forbid();
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.BadRequest)
+            {
+                ModelState.AddModelError(
+                    "",
+                    "The witness details could not be updated.");
+
+                var existing =
+                    await _apiService.GetWitnessByIdAsync(id);
+
+                if (existing == null)
+                    return NotFound();
+
+                witness.InvestigationId = existing.InvestigationId;
+
+                await PopulateInvestigationsAsync(witness.InvestigationId);
+                return View(witness);
+            }
+        }
+
+        // Witness deletion is prohibited.
+        // GET: Witnesses/Delete/5
+        public async Task<IActionResult> Delete(int? id)
+        {
+            if (id == null)
+                return NotFound();
+
+            try
+            {
+                var witness =
+                    await _apiService.GetWitnessByIdAsync(id.Value);
+
+                if (witness == null)
+                    return NotFound();
+
+                TempData["ErrorMessage"] =
+                    "Deletion is not permitted. Witness records must be retained for investigation purposes.";
+
+                return RedirectToAction(nameof(Index));
+            }
+            catch (HttpRequestException ex)
+                when (ex.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return Forbid();
+            }
+        }
+
+        // Prevent deletion of witness records.
+        [HttpPost, ActionName("Delete")]
+        [ValidateAntiForgeryToken]
+        public IActionResult DeleteConfirmed(int? id)
         {
             return Forbid();
         }
-
-        // Only show investigations assigned to the logged-in officer.
-        await PopulateInvestigationsAsync();
-
-        return View();
-    }
-
-    // Validates and saves a new witness record linked to an investigation. 
-    // POST: Witnesses/Create
-    [Authorize(Roles = "PoliceOfficer")]
-    [HttpPost]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Create(
-    [Bind("Name,ContactInformation,Statement,StatementDate,InvestigationId")]
-    Witness witness)
-    {
-        var officer = await GetLoggedInOfficerAsync();
-
-        if (officer == null)
-        {
-            return Forbid();
-        }
-
-        // Confirm that the selected investigation belongs to this officer.
-        var assignedInvestigation = await _context.Investigations
-            .FirstOrDefaultAsync(i =>
-                i.Id == witness.InvestigationId &&
-                i.InvestigatingOfficerId == officer.Id);
-
-        if (assignedInvestigation == null)
-        {
-            return Forbid();
-        }
-
-        // Automatically set the statement date.
-        witness.StatementDate = DateTime.Today;
-        ModelState.Remove(nameof(Witness.StatementDate));
-
-        if (ModelState.IsValid)
-        {
-            _context.Witnesses.Add(witness);
-
-            await _context.SaveChangesAsync();
-
-            TempData["SuccessMessage"] = "Witness registered successfully.";
-
-            return RedirectToAction(nameof(Index));
-        }
-
-        await PopulateInvestigationsAsync(witness.InvestigationId);
-
-        return View(witness);
-    }
-
-    // Finds an existing witness and displays the edit form.
-    // GET: Witnesses/Edit/5
-    [Authorize(Roles = "PoliceOfficer")]
-    public async Task<IActionResult> Edit(int? id)
-    {
-        if (id == null)
-        {
-            return NotFound();
-        }
-
-        var witness = await _context.Witnesses
-            .Include(w => w.Investigation)
-            .FirstOrDefaultAsync(w => w.Id == id);
-
-        if (witness == null)
-        {
-            return NotFound();
-        }
-
-        var officer = await GetLoggedInOfficerAsync();
-
-        if (officer == null)
-        {
-            return Forbid();
-        }
-
-        // Confirm that the witness belongs to an investigation assigned to this officer.
-        if (witness.Investigation?.InvestigatingOfficerId != officer.Id)
-        {
-            return Forbid();
-        }
-
-        await PopulateInvestigationsAsync(witness.InvestigationId);
-
-        return View(witness);
-    }
-
-    // Validates and updates an existing witness record.
-    // POST: Witnesses/Edit/5
-    [Authorize(Roles = "PoliceOfficer")]
-    [HttpPost]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Edit(
-    int id,
-    [Bind("Id,Name,ContactInformation,Statement,StatementDate")]
-    Witness witness)
-    {
-        if (id != witness.Id)
-        {
-            return NotFound();
-        }
-
-        var officer = await GetLoggedInOfficerAsync();
-
-        if (officer == null)
-        {
-            return Forbid();
-        }
-
-        // Retrieve the existing witness and its investigation.
-        var existingWitness = await _context.Witnesses
-            .Include(w => w.Investigation)
-            .FirstOrDefaultAsync(w => w.Id == id);
-
-        if (existingWitness == null)
-        {
-            return NotFound();
-        }
-
-        // Only allow editing witnesses linked to the officer's assigned cases.
-        if (existingWitness.Investigation?.InvestigatingOfficerId != officer.Id)
-        {
-            return Forbid();
-        }
-
-        // Preserve the original investigation link.
-        witness.InvestigationId = existingWitness.InvestigationId;
-        ModelState.Remove(nameof(Witness.InvestigationId));
-
-        if (ModelState.IsValid)
-        {
-            // Update only the permitted witness details.
-            existingWitness.Name = witness.Name;
-            existingWitness.ContactInformation = witness.ContactInformation;
-            existingWitness.Statement = witness.Statement;
-            existingWitness.StatementDate = witness.StatementDate;
-
-            await _context.SaveChangesAsync();
-
-            TempData["SuccessMessage"] = "Witness details updated successfully.";
-
-            return RedirectToAction(nameof(Index));
-        }
-
-        await PopulateInvestigationsAsync(existingWitness.InvestigationId);
-
-        return View(witness);
-    }
-
-    // Witness deletion is disabled to preserve investigation records.
-    // GET: Witnesses/Delete/5
-    public async Task<IActionResult> Delete(int? id)
-    {
-        if (id == null)
-        {
-            return NotFound();
-        }
-
-        var witness = await _context.Witnesses
-            .Include(w => w.Investigation)
-            .FirstOrDefaultAsync(w => w.Id == id);
-
-        if (witness == null)
-        {
-            return NotFound();
-        }
-
-        TempData["ErrorMessage"] =
-            "Deletion is not permitted. Witness records must be retained for investigation purposes.";
-
-        return RedirectToAction(nameof(Index));
-    }
-
-    // Prevent deletion of witness records from the database.
-    // POST: Witnesses/Delete/5
-    [HttpPost, ActionName("Delete")]
-    [ValidateAntiForgeryToken]
-    public IActionResult DeleteConfirmed(int? id)
-    {
-        return Forbid();
-    }
-
-    // Checks whether a witness record exists in the database.
-    private bool WitnessExists(int id)
-    {
-        return _context.Witnesses.Any(w => w.Id == id);
     }
 }

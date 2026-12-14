@@ -69,6 +69,14 @@ namespace PoliceInvestigationMVC.API.Controllers
                 return Forbid();
             }
 
+            // TEMPORARY DIAGNOSTIC: Check whether officer names are loaded.
+            var diagnostic = investigations.Select(i => new
+            {
+                i.CaseNumber,
+                i.InvestigatingOfficerId,
+                OfficerName = i.InvestigatingOfficer?.Name
+            }).ToList();
+
             // Return only the fields defined in the response DTO.
             var result = investigations.Select(i => new InvestigationDto
             {

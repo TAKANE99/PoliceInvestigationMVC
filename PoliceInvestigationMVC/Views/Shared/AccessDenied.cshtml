@@ -1,0 +1,28 @@
+﻿@{
+    ViewData["Title"] = "Access Denied";
+}
+
+<div class="container mt-5">
+    <div class="card shadow">
+        <div class="card-header bg-danger text-white">
+            <h3>Access Denied</h3>
+        </div>
+
+        <div class="card-body text-center">
+            <h4 class="text-danger">
+                You do not have permission to access this evidence record.
+            </h4>
+
+            <p class="mt-3">
+                Police officers may only access evidence belonging
+                to their assigned investigations.
+            </p>
+
+            <a asp-controller="Evidences"
+               asp-action="Index"
+               class="btn btn-primary mt-3">
+                Back to Evidence List
+            </a>
+        </div>
+    </div>
+</div>
