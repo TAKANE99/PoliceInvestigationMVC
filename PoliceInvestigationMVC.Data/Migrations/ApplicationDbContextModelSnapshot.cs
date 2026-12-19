@@ -200,6 +200,9 @@ namespace PoliceInvestigationMVC.Migrations
                     b.Property<string>("SecurityStamp")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("StationId")
+                        .HasColumnType("int");
+
                     b.Property<bool>("TwoFactorEnabled")
                         .HasColumnType("bit");
 
@@ -216,6 +219,8 @@ namespace PoliceInvestigationMVC.Migrations
                         .IsUnique()
                         .HasDatabaseName("UserNameIndex")
                         .HasFilter("[NormalizedUserName] IS NOT NULL");
+
+                    b.HasIndex("StationId");
 
                     b.ToTable("AspNetUsers", (string)null);
                 });
@@ -390,6 +395,9 @@ namespace PoliceInvestigationMVC.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("StationId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -405,6 +413,8 @@ namespace PoliceInvestigationMVC.Migrations
                         .IsUnique();
 
                     b.HasIndex("InvestigatingOfficerId");
+
+                    b.HasIndex("StationId");
 
                     b.ToTable("Investigations");
                 });
@@ -720,6 +730,16 @@ namespace PoliceInvestigationMVC.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("PoliceInvestigationMVC.Data.ApplicationUser", b =>
+                {
+                    b.HasOne("PoliceInvestigationMVC.Models.PoliceStation", "Station")
+                        .WithMany()
+                        .HasForeignKey("StationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Station");
+                });
+
             modelBuilder.Entity("PoliceInvestigationMVC.Models.CaseReview", b =>
                 {
                     b.HasOne("PoliceInvestigationMVC.Models.Investigation", "Investigation")
@@ -768,7 +788,14 @@ namespace PoliceInvestigationMVC.Migrations
                         .HasForeignKey("InvestigatingOfficerId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("PoliceInvestigationMVC.Models.PoliceStation", "Station")
+                        .WithMany()
+                        .HasForeignKey("StationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("InvestigatingOfficer");
+
+                    b.Navigation("Station");
                 });
 
             modelBuilder.Entity("PoliceInvestigationMVC.Models.InvestigationOfficer", b =>

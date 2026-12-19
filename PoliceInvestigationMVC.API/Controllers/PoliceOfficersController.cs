@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PoliceInvestigationMVC.API.DTOs;
 using PoliceInvestigationMVC.Data;
-using PoliceInvestigationMVC.Data;
 using PoliceInvestigationMVC.Models;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -30,21 +29,48 @@ namespace PoliceInvestigationMVC.API.Controllers
             _roleManager = roleManager;
         }
 
+        private async Task<int?> GetCurrentStationIdAsync()
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+                return null;
+
+            // Station Administrator: get station from ApplicationUser.
+            if (User.IsInRole("Administrator"))
+            {
+                return await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+            }
+
+            // Police Officer: get station from their PoliceOfficer record.
+            return await _context.PoliceOfficers
+                .Where(o => o.ApplicationUserId == userId)
+                .Select(o => (int?)o.StationId)
+                .FirstOrDefaultAsync();
+        }
+
         // GET: api/PoliceOfficers
         // GET: api/PoliceOfficers?stationId=1011
         [HttpGet]
         public async Task<ActionResult<List<PoliceOfficerDto>>> GetPoliceOfficers(
             [FromQuery] int? stationId)
         {
+            var currentStationId = await GetCurrentStationIdAsync();
+
+            if (currentStationId == null)
+                return Forbid();
+
             var query = _context.PoliceOfficers
                 .AsNoTracking()
                 .Include(o => o.Station)
-                .AsQueryable();
+                .Where(o => o.StationId == currentStationId.Value);
 
-            if (stationId.HasValue)
-            {
-                query = query.Where(o => o.StationId == stationId.Value);
-            }
+            // A requested station must match the user's own station.
+            if (stationId.HasValue && stationId.Value != currentStationId.Value)
+                return NotFound();
 
             var officers = await query
                 .OrderBy(o => o.Name)
@@ -71,9 +97,15 @@ namespace PoliceInvestigationMVC.API.Controllers
         [HttpGet("{id:int}")]
         public async Task<ActionResult<PoliceOfficerDto>> GetPoliceOfficer(int id)
         {
+            var currentStationId = await GetCurrentStationIdAsync();
+
+            if (currentStationId == null)
+                return Forbid();
+
             var officer = await _context.PoliceOfficers
                 .AsNoTracking()
-                .Where(o => o.Id == id)
+                .Where(o => o.Id == id &&
+                            o.StationId == currentStationId.Value)
                 .Select(o => new PoliceOfficerDto
                 {
                     Id = o.Id,
@@ -108,6 +140,14 @@ namespace PoliceInvestigationMVC.API.Controllers
         public async Task<ActionResult<CreatePoliceOfficerResponseDto>>
             CreatePoliceOfficer(CreatePoliceOfficerDto dto)
         {
+            // Identify the station belonging to the logged-in Administrator.
+            var currentStationId = await GetCurrentStationIdAsync();
+
+            if (currentStationId == null)
+            {
+                return Forbid();
+            }
+
             // Check whether the service number already exists.
             bool serviceNumberExists = await _context.PoliceOfficers
                 .AnyAsync(o => o.ServiceNumber == dto.ServiceNumber);
@@ -133,7 +173,7 @@ namespace PoliceInvestigationMVC.API.Controllers
 
             // Check whether the selected police station exists.
             var station = await _context.PoliceStations
-                .FirstOrDefaultAsync(s => s.Id == dto.StationId);
+                .FirstOrDefaultAsync(s => s.Id == currentStationId.Value);
 
             if (station == null)
             {
@@ -233,7 +273,7 @@ namespace PoliceInvestigationMVC.API.Controllers
                     ServiceNumber = dto.ServiceNumber,
                     Name = dto.Name,
                     Rank = dto.Rank,
-                    StationId = dto.StationId,
+                    StationId = currentStationId.Value,
                     ContactNumber = dto.ContactNumber,
                     Email = dto.Email,
                     EmploymentStatus = dto.EmploymentStatus,
@@ -308,8 +348,17 @@ namespace PoliceInvestigationMVC.API.Controllers
             int id,
             UpdatePoliceOfficerDto dto)
         {
+            var currentStationId = await GetCurrentStationIdAsync();
+
+            if (currentStationId == null)
+            {
+                return Forbid();
+            }
+
             var officer = await _context.PoliceOfficers
-                .FirstOrDefaultAsync(o => o.Id == id);
+                .FirstOrDefaultAsync(o =>
+                o.Id == id &&
+                o.StationId == currentStationId.Value);
 
             if (officer == null)
             {
@@ -333,7 +382,15 @@ namespace PoliceInvestigationMVC.API.Controllers
             }
 
             var stationExists = await _context.PoliceStations
-                .AnyAsync(s => s.Id == dto.StationId);
+                .AnyAsync(s => s.Id == currentStationId.Value);
+
+            if (dto.StationId != currentStationId.Value)
+            {
+                return BadRequest(new
+                {
+                    message = "You can only assign officers to your own police station."
+                });
+            }
 
             if (!stationExists)
             {
@@ -361,9 +418,18 @@ namespace PoliceInvestigationMVC.API.Controllers
         [Authorize(Roles = "Administrator")]
         public async Task<IActionResult> DeletePoliceOfficer(int id)
         {
+            var currentStationId = await GetCurrentStationIdAsync();
+
+            if (currentStationId == null)
+            {
+                return Forbid();
+            }
+
             var officer = await _context.PoliceOfficers
                 .Include(o => o.InvestigationOfficers)
-                .FirstOrDefaultAsync(o => o.Id == id);
+                .FirstOrDefaultAsync(o =>
+                o.Id == id &&
+                o.StationId == currentStationId.Value);
 
             if (officer == null)
             {

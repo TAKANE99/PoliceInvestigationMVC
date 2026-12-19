@@ -2,10 +2,12 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using PoliceInvestigationMVC.ApiServices;
 using PoliceInvestigationMVC.ViewModels;
+using Microsoft.AspNetCore.Authorization;
 using System.Net;
 
 namespace PoliceInvestigationMVC.Controllers
 {
+    [Authorize(Roles = "Administrator")]
     public class PoliceOfficersController : Controller
     {
         private readonly ApiCommunicationService _apiService;

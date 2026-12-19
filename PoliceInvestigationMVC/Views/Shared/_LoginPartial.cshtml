@@ -1,16 +1,12 @@
-﻿@using Microsoft.AspNetCore.Identity
-@using PoliceInvestigationMVC.Data
-@inject SignInManager<ApplicationUser> SignInManager
-@inject UserManager<ApplicationUser> UserManager
-
-<ul class="navbar-nav">
-    @if (SignInManager.IsSignedIn(User))
+﻿<ul class="navbar-nav">
+    @if (User.Identity?.IsAuthenticated == true)
     {
         <li class="nav-item">
             <span class="nav-link">
-                Hello @UserManager.GetUserName(User)!
+                Hello @User.Identity.Name!
             </span>
         </li>
+
         <li class="nav-item">
             <form asp-area="Identity"
                   asp-page="/Account/Logout"
@@ -24,13 +20,6 @@
     }
     else
     {
-        <li class="nav-item">
-            <a class="nav-link"
-               asp-area="Identity"
-               asp-page="/Account/Register">
-                Register
-            </a>
-        </li>
         <li class="nav-item">
             <a class="nav-link" href="/Identity/Account/Login">
                 Login

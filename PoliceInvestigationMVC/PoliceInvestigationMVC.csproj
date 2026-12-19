@@ -26,4 +26,8 @@
     <ProjectReference Include="..\PoliceInvestigationMVC.Services\PoliceInvestigationMVC.Services.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Folder Include="Areas\Identity\Pages\Account\Manage\" />
+  </ItemGroup>
+
 </Project>

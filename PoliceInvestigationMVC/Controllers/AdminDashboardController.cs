@@ -29,6 +29,17 @@ namespace PoliceInvestigationMVC.Controllers
             ViewBag.UnassignedInvestigations =
                 dashboard.UnassignedInvestigations;
 
+            // Administrator information
+            ViewBag.AdministratorName = User.Identity?.Name ?? "Administrator";
+
+            // Retrieve the Administrator's own police station through the API
+            var stations = await _apiService.GetPoliceStationsAsync();
+
+            var station = stations.FirstOrDefault();
+
+            ViewBag.StationName = station?.Name ?? "Not available";
+            ViewBag.StationContactNumber = station?.ContactNumber ?? "Not available";
+
             return View();
         }
     }

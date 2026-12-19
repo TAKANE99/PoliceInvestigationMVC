@@ -107,6 +107,12 @@ else
             <!-- Station navigation buttons -->
             <div class="d-flex gap-2 flex-wrap">
 
+                <a asp-action="Edit"
+                asp-route-id="@Model.Id"
+                class="btn btn-primary">
+                <i class="bi bi-pencil-square"></i> Edit Station Details
+            </a>
+
                 <a asp-controller="PoliceOfficers"
                    asp-action="Index"
                    asp-route-stationId="@Model.Id"

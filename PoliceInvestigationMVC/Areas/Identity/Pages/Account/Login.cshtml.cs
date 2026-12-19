@@ -73,15 +73,35 @@ public class LoginModel : PageModel
                 Input.Email,
                 Input.Password);
 
-            if (apiLogin == null ||
-                string.IsNullOrWhiteSpace(apiLogin.Token) ||
-                string.IsNullOrWhiteSpace(apiLogin.Email) ||
-                (!apiLogin.MustChangePassword &&
-                (apiLogin.Roles == null || !apiLogin.Roles.Any())))
+            if (apiLogin == null)
             {
                 ModelState.AddModelError(
                     string.Empty,
-                    "Invalid email or password, or your account has no assigned role.");
+                    "Unable to communicate with the authentication service. Please try again.");
+
+                return Page();
+            }
+
+            if (string.IsNullOrWhiteSpace(apiLogin.Token))
+            {
+                ModelState.AddModelError(
+                    string.Empty,
+                    !string.IsNullOrWhiteSpace(apiLogin.ErrorMessage)
+                        ? apiLogin.ErrorMessage
+                        : !string.IsNullOrWhiteSpace(apiLogin.Message)
+                            ? apiLogin.Message
+                            : "Login failed. Please check your details.");
+
+                return Page();
+            }
+
+            if (string.IsNullOrWhiteSpace(apiLogin.Email) ||
+                (!apiLogin.MustChangePassword &&
+                 (apiLogin.Roles == null || !apiLogin.Roles.Any())))
+            {
+                ModelState.AddModelError(
+                    string.Empty,
+                    "Invalid login response. Please contact the Administrator.");
 
                 return Page();
             }

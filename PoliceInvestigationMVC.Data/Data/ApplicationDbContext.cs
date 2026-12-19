@@ -33,6 +33,25 @@ namespace PoliceInvestigationMVC.Data
             //Applies the default database configuration required by ASP.NET Core Identity.
             base.OnModelCreating(modelBuilder);
 
+            // ONE-TO-MANY: One police station can have many investigations.
+            // An investigation can temporarily have no station while existing
+            // records are being assigned.
+            modelBuilder.Entity<Investigation>()
+                .HasOne(i => i.Station)
+                .WithMany()
+                .HasForeignKey(i => i.StationId)
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ONE-TO-MANY: A station can have multiple administrator accounts.
+            // Each station administrator is linked to one station.
+            modelBuilder.Entity<ApplicationUser>()
+                .HasOne(u => u.Station)
+                .WithMany()
+                .HasForeignKey(u => u.StationId)
+                .IsRequired(false)
+                .OnDelete(DeleteBehavior.Restrict);
+
             //Ensure every investigation has a unique case number.
             modelBuilder.Entity<Investigation>()
                 .HasIndex(i => i.CaseNumber)

@@ -66,7 +66,10 @@
                             <th>Investigation Title</th>
                             <th>Status</th>
                             <th>Priority</th>
-                            <th>Investigating Officer</th>
+                            @if (User.IsInRole("Administrator"))
+                            {
+                                <th>Investigating Officer</th>
+                            }
                             <th>Date Created</th>
                             <th>Actions</th>
                         </tr>
@@ -126,9 +129,13 @@
                                     }
                                 </td>
 
-                                <td>
-                                    @(item.InvestigatingOfficerName ?? "Not assigned")
-                                </td>
+                                @if (User.IsInRole("Administrator"))
+                                {
+                                    <td>
+                                        @(item.InvestigatingOfficerName ?? "Not assigned")
+                                        
+                                    </td>
+                                }
 
                                 <td>
                                     @item.DateCreated.ToString("dd/MM/yyyy")

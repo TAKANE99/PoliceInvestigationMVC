@@ -7,6 +7,7 @@ using Microsoft.OpenApi.Models;
 using System.Text;
 using PoliceInvestigationMVC.Services.Interfaces;
 using PoliceInvestigationMVC.Services.Implementations;
+using PoliceInvestigationMVC.Data.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,13 +21,24 @@ builder.Services.AddScoped<IInvestigationService, InvestigationService>();
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseSqlServer(
         builder.Configuration.GetConnectionString("DefaultConnection"),
-        sqlOptions =>
-            sqlOptions.MigrationsAssembly("PoliceInvestigationMVC")));
+        sqlOptions => sqlOptions.MigrationsAssembly("PoliceInvestigationMVC.Data")));
 
 // Allows the API to use the existing Identity users and roles stored in your SQL Server database.
-builder.Services.AddIdentityCore<ApplicationUser>()
+builder.Services.AddIdentityCore<ApplicationUser>(options =>
+{
+    // Password requirements
+    options.Password.RequiredLength = 8;
+    options.Password.RequireDigit = true;
+    options.Password.RequireUppercase = true;
+    options.Password.RequireLowercase = true;
+    options.Password.RequireNonAlphanumeric = true;
+
+    // Email confirmation is not currently required for sign-in.
+    options.SignIn.RequireConfirmedAccount = false;
+})
     .AddRoles<IdentityRole>()
-    .AddEntityFrameworkStores<ApplicationDbContext>();
+    .AddEntityFrameworkStores<ApplicationDbContext>()
+    .AddDefaultTokenProviders();
 
 // Read JWT settings from configuration and User Secrets.
 var jwtKey = builder.Configuration["Jwt:Key"]
@@ -163,6 +175,13 @@ builder.Services.AddSwaggerGen(options =>
 // Build the application using the registered services
 // and configuration.
 var app = builder.Build();
+
+// Seed the database from the API.
+using (var scope = app.Services.CreateScope())
+{
+    var services = scope.ServiceProvider;
+    await DatabaseSeeder.SeedAsync(services);
+}
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

@@ -6,12 +6,35 @@
 
     <div class="mb-4">
         <h2 class="fw-bold">Administrator Dashboard</h2>
+
+        <p class="mb-2">
+            Welcome, @ViewBag.AdministratorName
+        </p>
+
+        <p class="mb-2">
+            <strong>Police Station:</strong> @ViewBag.StationName
+        </p>
+
+        <p class="mb-2">
+            <strong>Contact Number:</strong> @ViewBag.StationContactNumber
+        </p>
+
         <p class="text-muted">
             South African Police Service - Investigation Management System
         </p>
     </div>
 
     <div class="row g-3">
+
+        <!-- Administrator and Police Station Information -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-header text-white"
+            style="background-color: #102b4e; border-top: 4px solid #d4a72c;">
+            <h5 class="mb-0">Administrator and Station Information</h5>
+        </div>
+
+        <div class="card-body">
+            <div class="row g-4">
 
         <div class="col-md-4 col-lg-2">
             <div class="card shadow-sm border-0 p-3">

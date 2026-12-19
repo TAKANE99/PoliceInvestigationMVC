@@ -56,11 +56,41 @@ namespace PoliceInvestigationMVC.ApiServices
                     Password = password
                 });
 
-            if (!response.IsSuccessStatusCode)
-                return null;
+            var responseContent = await response.Content.ReadAsStringAsync();
 
-            return await response.Content
-                .ReadFromJsonAsync<ApiLoginResponseDto>();
+            if (!response.IsSuccessStatusCode)
+            {
+                string? errorMessage = null;
+
+                try
+                {
+                    using var document =
+                        System.Text.Json.JsonDocument.Parse(responseContent);
+
+                    if (document.RootElement.TryGetProperty(
+                        "message", out var messageElement))
+                    {
+                        errorMessage = messageElement.GetString();
+                    }
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // Keep the fallback message if the response is not valid JSON.
+                }
+
+                return new ApiLoginResponseDto
+                {
+                    ErrorMessage = errorMessage ??
+                        "Login failed. Please check your details or contact your Administrator."
+                };
+            }
+
+            return System.Text.Json.JsonSerializer.Deserialize<ApiLoginResponseDto>(
+                responseContent,
+                new System.Text.Json.JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                });
         }
 
         // Changes the logged-in user's temporary password through the API.
@@ -453,6 +483,28 @@ namespace PoliceInvestigationMVC.ApiServices
 
             return await response.Content
                 .ReadFromJsonAsync<PoliceStationViewModel>();
+        }
+
+        // Update a police station through the API.
+        public async Task<bool> UpdatePoliceStationAsync(
+            int id,
+            PoliceStationViewModel station)
+        {
+            AddJwtToken();
+
+            var response = await _httpClient.PutAsJsonAsync(
+                $"api/PoliceStations/{id}",
+                new
+                {
+                    station.Name,
+                    station.StationCode,
+                    station.Location,
+                    station.Province,
+                    station.ContactNumber,
+                    station.StationCommander
+                });
+
+            return response.IsSuccessStatusCode;
         }
 
         // Retrieves police officers through the API.

@@ -45,6 +45,11 @@ namespace PoliceInvestigationMVC.Models
 
         public DateTime DateCreated { get; set; } = DateTime.Now;
 
+        // The police station responsible for this investigation.
+        public int? StationId { get; set; }
+
+        public PoliceStation? Station { get; set; }
+
         // Foreign key: the officer assigned to investigate the case.
         // Nullable because a case can exist before an officer is assigned.
         public int? InvestigatingOfficerId { get; set; }

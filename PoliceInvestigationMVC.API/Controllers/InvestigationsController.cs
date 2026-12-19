@@ -5,6 +5,7 @@ using PoliceInvestigationMVC.Data;
 using PoliceInvestigationMVC.Models;
 using PoliceInvestigationMVC.Services.Interfaces;
 using PoliceInvestigationMVC.API.DTOs;
+using System.Security.Claims;
 
 namespace PoliceInvestigationMVC.API.Controllers
 {
@@ -34,11 +35,41 @@ namespace PoliceInvestigationMVC.API.Controllers
         {
             IEnumerable<Investigation> investigations;
 
-            // Administrators can view all active investigations.
+            // Station Administrators can view investigations
+            // belonging only to their own police station.
             if (User.IsInRole("Administrator"))
             {
-                investigations = await _investigationService
-                    .GetForAdministratorAsync(officerId);
+                var userId = User.FindFirst(
+                    System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+                if (string.IsNullOrEmpty(userId))
+                {
+                    return Unauthorized();
+                }
+
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                investigations = await _context.Investigations
+                    .Where(i => i.StationId == stationId.Value && !i.IsDeleted)
+                    .Include(i => i.InvestigatingOfficer)
+                    .OrderByDescending(i => i.DateCreated)
+                    .ToListAsync();
+
+                // If an officer filter was supplied, apply it within this station.
+                if (officerId.HasValue)
+                {
+                    investigations = investigations
+                        .Where(i => i.InvestigatingOfficerId == officerId.Value)
+                        .ToList();
+                }
             }
             // Police Officers can view only their assigned investigations.
             else if (User.IsInRole("PoliceOfficer"))
@@ -91,12 +122,58 @@ namespace PoliceInvestigationMVC.API.Controllers
         }
 
         // GET: api/Investigations/CaseSummary
-        // Return a summary of all investigations, including archived cases.
+        // Return summaries of investigations the current user may access.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("CaseSummary")]
         public async Task<IActionResult> GetCaseSummary()
         {
-            var investigations = await _context.Investigations
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations.AsNoTracking();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            var investigations = await query
                 .Select(i => new
                 {
                     i.CaseNumber,
@@ -109,45 +186,228 @@ namespace PoliceInvestigationMVC.API.Controllers
         }
 
         // GET: api/Investigations/OpenCaseCount
-        // Count investigations with Open status.
+        // Count open investigations the current user is authorised to access.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("OpenCaseCount")]
         public async Task<IActionResult> GetOpenCaseCount()
         {
-            int count = await _context.Investigations
-                .CountAsync(i => i.Status == "Open");
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations.AsNoTracking();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            int count = await query.CountAsync(i => i.Status == "Open");
 
             return Ok(count);
         }
 
-        // Checks whether any open investigations exist.
+        // Checks whether any open investigations exist that the current user may access.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("HasOpenCases")]
         public async Task<IActionResult> HasOpenCases()
         {
-            bool hasOpenCases = await _context.Investigations
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations.AsNoTracking();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            bool hasOpenCases = await query
                 .AnyAsync(i => i.Status == "Open");
 
             return Ok(hasOpenCases);
         }
 
-        // Checks whether all investigations have case numbers.
+        // Checks whether all investigations accessible to the current user have case numbers.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("CheckCaseNumbers")]
         public async Task<IActionResult> CheckCaseNumbers()
         {
-            bool allHaveCaseNumbers = await _context.Investigations
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations.AsNoTracking();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            bool allHaveCaseNumbers = await query
                 .AllAsync(i => !string.IsNullOrWhiteSpace(i.CaseNumber));
 
             return Ok(allHaveCaseNumbers);
         }
 
-        // Calculates the average age of investigations in days.
+        // Calculates the average age of investigations in days for the current user's authorised cases.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("AverageCaseAge")]
         public async Task<IActionResult> GetAverageCaseAge()
         {
-            var dates = await _context.Investigations
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations.AsNoTracking();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            var dates = await query
                 .Select(i => i.DateCreated)
                 .ToListAsync();
 
@@ -171,14 +431,63 @@ namespace PoliceInvestigationMVC.API.Controllers
         }
 
         // GET: api/Investigations/FirstInvestigation
-        // Retrieves the first investigation for the MVC Generics demonstration.
+        // Retrieves the first investigation accessible to the current user for the MVC Generics demonstration.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("FirstInvestigation")]
         public async Task<ActionResult<InvestigationDto>> GetFirstInvestigation()
         {
-            var investigation = await _investigationService.GetAllAsync();
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
 
-            var firstInvestigation = investigation.FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations
+                .AsNoTracking()
+                .Include(i => i.InvestigatingOfficer)
+                .AsQueryable();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            var firstInvestigation = await query
+                .OrderBy(i => i.Id)
+                .FirstOrDefaultAsync();
 
             if (firstInvestigation == null)
             {
@@ -208,15 +517,62 @@ namespace PoliceInvestigationMVC.API.Controllers
         // Defines a delegate that checks investigation priority.
         private delegate bool InvestigationCheck(Investigation investigation);
 
-        // Retrieves high-priority investigations.
+        // Retrieves high-priority investigations accessible to the current user.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("HighPriorityCases")]
         public async Task<IActionResult> GetHighPriorityCases()
         {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations.AsNoTracking();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
             InvestigationCheck isHighPriority =
                 i => i.Priority == "High";
 
-            var investigations = await _context.Investigations
+            var investigations = await query
+                .Include(i => i.InvestigatingOfficer)
                 .ToListAsync();
 
             var highPriorityCases = investigations
@@ -242,12 +598,58 @@ namespace PoliceInvestigationMVC.API.Controllers
             return Ok(highPriorityCases);
         }
 
-        // Retrieves closed investigations.
+        // Retrieves closed investigations accessible to the current user.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("ClosedCases")]
         public async Task<IActionResult> GetClosedCases()
         {
-            var closedCases = await _context.Investigations
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations.AsNoTracking();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            var closedCases = await query
                 .Where(i => i.Status == "Closed")
                 .Select(i => new InvestigationDto
                 {
@@ -263,38 +665,135 @@ namespace PoliceInvestigationMVC.API.Controllers
                     Priority = i.Priority,
                     DateCreated = i.DateCreated,
                     InvestigatingOfficerId = i.InvestigatingOfficerId,
-                    InvestigatingOfficerName = i.InvestigatingOfficer!.Name
+                    InvestigatingOfficerName = i.InvestigatingOfficer != null
+                        ? i.InvestigatingOfficer.Name
+                        : null
                 })
                 .ToListAsync();
 
             return Ok(closedCases);
         }
 
-        // Groups investigations according to their status.
+        // Groups investigations according to their status for the current user's authorised cases.
         [ApiExplorerSettings(IgnoreApi = true)]
-            [HttpGet("CasesByStatus")]
-            public async Task<IActionResult> GetCasesByStatus()
-            {
-                var cases = await _context.Investigations
-                    .GroupBy(i => i.Status)
-                    .Select(g => new
-                    {
-                        Status = g.Key,
-                        Total = g.Count()
-                    })
-                    .ToListAsync();
+        [HttpGet("CasesByStatus")]
+        public async Task<IActionResult> GetCasesByStatus()
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
 
-                return Ok(cases);
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
             }
 
-        // Retrieves the first investigation for the delegate demonstration.
+            var query = _context.Investigations.AsNoTracking();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            var cases = await query
+                .GroupBy(i => i.Status)
+                .Select(g => new
+                {
+                    Status = g.Key,
+                    Total = g.Count()
+                })
+                .ToListAsync();
+
+            return Ok(cases);
+        }
+
+        // Retrieves the first investigation accessible to the current user for the delegate demonstration.
         [ApiExplorerSettings(IgnoreApi = true)]
         [HttpGet("FirstInvestigationForDelegate")]
         public async Task<ActionResult<InvestigationDto>> GetFirstInvestigationForDelegate()
         {
-            var investigation = await _investigationService.GetAllAsync();
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
 
-            var firstInvestigation = investigation.FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Unauthorized();
+            }
+
+            var query = _context.Investigations
+                .AsNoTracking()
+                .Include(i => i.InvestigatingOfficer)
+                .AsQueryable();
+
+            if (User.IsInRole("Administrator"))
+            {
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i => i.StationId == stationId.Value);
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                var officerId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.Id)
+                    .FirstOrDefaultAsync();
+
+                if (!officerId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                query = query.Where(i =>
+                    i.InvestigatingOfficerId == officerId.Value ||
+                    _context.InvestigationOfficers.Any(io =>
+                        io.InvestigationId == i.Id &&
+                        io.PoliceOfficerId == officerId.Value));
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            var firstInvestigation = await query
+                .OrderBy(i => i.Id)
+                .FirstOrDefaultAsync();
 
             if (firstInvestigation == null)
             {
@@ -322,16 +821,38 @@ namespace PoliceInvestigationMVC.API.Controllers
         }
 
         // GET: api/Investigations/archived
-        // Only Administrators can view archived investigations.
+        // Only Administrators can view archived investigations belonging to their station.
         [HttpGet("archived")]
         [Authorize(Roles = "Administrator")]
         public async Task<ActionResult<IEnumerable<InvestigationDto>>> GetArchivedInvestigations()
         {
             try
             {
+                var userId = User.FindFirst(
+                    System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+                if (string.IsNullOrEmpty(userId))
+                {
+                    return Unauthorized();
+                }
+
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
                 var investigations = await _investigationService.GetArchivedAsync();
 
-                var result = investigations.Select(i => new InvestigationDto
+                // Return only archived investigations belonging to this station.
+                var stationInvestigations = investigations
+                    .Where(i => i.StationId == stationId.Value);
+
+                var result = stationInvestigations.Select(i => new InvestigationDto
                 {
                     Id = i.Id,
                     CaseNumber = i.CaseNumber,
@@ -352,7 +873,6 @@ namespace PoliceInvestigationMVC.API.Controllers
             }
             catch (Exception ex)
             {
-                // Handle unexpected errors.
                 return BadRequest(new { message = ex.Message });
             }
         }
@@ -372,10 +892,36 @@ namespace PoliceInvestigationMVC.API.Controllers
                 });
             }
 
-            // Administrators can view any active investigation.
+            // Station Administrators can only view investigations
+            // belonging to their own police station.
             if (User.IsInRole("Administrator"))
             {
-                // Continue below to return the investigation.
+                var userId = User.FindFirst(
+                    System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+                if (string.IsNullOrEmpty(userId))
+                {
+                    return Unauthorized();
+                }
+
+                var stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!stationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                // Hide investigations belonging to other stations.
+                if (investigation.StationId != stationId.Value)
+                {
+                    return NotFound(new
+                    {
+                        message = $"Investigation with ID {id} was not found."
+                    });
+                }
             }
             else if (User.IsInRole("PoliceOfficer"))
             {
@@ -464,19 +1010,52 @@ namespace PoliceInvestigationMVC.API.Controllers
         public async Task<ActionResult<InvestigationDto>> CreateInvestigation(
             CreateInvestigationDto dto)
         {
-            // Ensure the selected lead officer exists.
+            // Identify the logged-in Station Administrator.
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+                return Unauthorized();
+
+            var stationId = await _context.Users
+                .Where(u => u.Id == userId)
+                .Select(u => u.StationId)
+                .FirstOrDefaultAsync();
+
+            if (stationId == null)
+                return Forbid();
+
+            // Ensure the selected lead officer belongs to this station.
             if (dto.InvestigatingOfficerId.HasValue)
             {
                 bool officerExists = await _context.PoliceOfficers
-                    .AnyAsync(o => o.Id == dto.InvestigatingOfficerId.Value);
+                    .AnyAsync(o =>
+                        o.Id == dto.InvestigatingOfficerId.Value &&
+                        o.StationId == stationId.Value);
 
                 if (!officerExists)
                 {
-                    return BadRequest("The selected police officer does not exist.");
+                    return BadRequest(
+                        "The selected police officer does not belong to your station.");
                 }
             }
 
-            // Convert the incoming DTO into an investigation entity.
+            // Ensure all team officers belong to this station.
+            if (dto.TeamOfficerIds != null && dto.TeamOfficerIds.Any())
+            {
+                bool allTeamOfficersBelongToStation =
+                    await _context.PoliceOfficers
+                        .Where(o => dto.TeamOfficerIds.Contains(o.Id))
+                        .CountAsync(o => o.StationId == stationId.Value)
+                    == dto.TeamOfficerIds.Distinct().Count();
+
+                if (!allTeamOfficersBelongToStation)
+                {
+                    return BadRequest(
+                        "All team officers must belong to your station.");
+                }
+            }
+
+            // Create the investigation under the Administrator's station.
             var investigation = new Investigation
             {
                 CaseNumber = dto.CaseNumber,
@@ -489,6 +1068,7 @@ namespace PoliceInvestigationMVC.API.Controllers
                 CaseType = dto.CaseType,
                 Priority = dto.Priority,
                 DateCreated = DateTime.Now,
+                StationId = stationId.Value,
                 InvestigatingOfficerId = dto.InvestigatingOfficerId
             };
 
@@ -496,7 +1076,7 @@ namespace PoliceInvestigationMVC.API.Controllers
                 investigation,
                 dto.TeamOfficerIds);
 
-            // Prepare the response using the investigation DTO.
+            // Prepare the response.
             var result = new InvestigationDto
             {
                 Id = investigation.Id,
@@ -513,7 +1093,6 @@ namespace PoliceInvestigationMVC.API.Controllers
                 InvestigatingOfficerId = investigation.InvestigatingOfficerId
             };
 
-            // Return 201 Created with a link to the new investigation.
             return CreatedAtAction(
                 nameof(GetInvestigation),
                 new { id = investigation.Id },
@@ -552,6 +1131,35 @@ namespace PoliceInvestigationMVC.API.Controllers
             if (!isAdministrator && !isPoliceOfficer)
             {
                 return Forbid();
+            }
+
+            int? administratorStationId = null;
+
+            if (isAdministrator)
+            {
+                var userId = User.FindFirst(
+                    System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+                if (string.IsNullOrEmpty(userId))
+                {
+                    return Unauthorized();
+                }
+
+                administratorStationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+
+                if (!administratorStationId.HasValue)
+                {
+                    return Forbid();
+                }
+
+                // Administrators can update only their own station's cases.
+                if (investigation.StationId != administratorStationId.Value)
+                {
+                    return NotFound();
+                }
             }
 
             if (isPoliceOfficer)
@@ -597,7 +1205,9 @@ namespace PoliceInvestigationMVC.API.Controllers
             if (isAdministrator && dto.InvestigatingOfficerId.HasValue)
             {
                 bool officerExists = await _context.PoliceOfficers
-                    .AnyAsync(o => o.Id == dto.InvestigatingOfficerId.Value);
+                    .AnyAsync(o =>
+                    o.Id == dto.InvestigatingOfficerId.Value &&
+                    o.StationId == administratorStationId.Value);
 
                 if (!officerExists)
                 {
@@ -648,7 +1258,9 @@ namespace PoliceInvestigationMVC.API.Controllers
                     .ToArray();
 
                 int validOfficerCount = await _context.PoliceOfficers
-                    .CountAsync(o => selectedTeamIds.Contains(o.Id));
+                    .CountAsync(o =>
+                    selectedTeamIds.Contains(o.Id) &&
+                    o.StationId == administratorStationId.Value);
 
                 if (validOfficerCount != selectedTeamIds.Length)
                 {
@@ -674,11 +1286,45 @@ namespace PoliceInvestigationMVC.API.Controllers
         }
 
         // Soft-delete an investigation.
-        // Only Administrators are allowed to perform this action.
+        // Only Station Administrators can perform this action
+        // on investigations belonging to their own station.
         [Authorize(Roles = "Administrator")]
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> SoftDeleteInvestigation(int id)
         {
+            var userId = User.FindFirst(
+                System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+            if (string.IsNullOrEmpty(userId))
+            {
+                return Unauthorized();
+            }
+
+            var stationId = await _context.Users
+                .Where(u => u.Id == userId)
+                .Select(u => u.StationId)
+                .FirstOrDefaultAsync();
+
+            if (!stationId.HasValue)
+            {
+                return Forbid();
+            }
+
+            // Confirm that the investigation belongs to this station.
+            bool investigationExists = await _context.Investigations
+                .AnyAsync(i =>
+                    i.Id == id &&
+                    i.StationId == stationId.Value &&
+                    !i.IsDeleted);
+
+            if (!investigationExists)
+            {
+                return NotFound(new
+                {
+                    message = $"Investigation with ID {id} was not found."
+                });
+            }
+
             bool deleted = await _investigationService
                 .SoftDeleteAsync(id);
 
@@ -698,11 +1344,45 @@ namespace PoliceInvestigationMVC.API.Controllers
         }
 
         // POST: api/Investigations/31/restore
-        // Only Administrators can restore soft-deleted investigations.
+        // Only Station Administrators can restore cases belonging to their station.
         [HttpPost("{id}/restore")]
         [Authorize(Roles = "Administrator")]
         public async Task<IActionResult> RestoreInvestigation(int id)
         {
+            var userId = User.FindFirst(
+                System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+            if (string.IsNullOrEmpty(userId))
+            {
+                return Unauthorized();
+            }
+
+            var stationId = await _context.Users
+                .Where(u => u.Id == userId)
+                .Select(u => u.StationId)
+                .FirstOrDefaultAsync();
+
+            if (!stationId.HasValue)
+            {
+                return Forbid();
+            }
+
+            // Include deleted investigations when checking station ownership.
+            bool investigationExists = await _context.Investigations
+                .IgnoreQueryFilters()
+                .AnyAsync(i =>
+                    i.Id == id &&
+                    i.StationId == stationId.Value &&
+                    i.IsDeleted);
+
+            if (!investigationExists)
+            {
+                return NotFound(new
+                {
+                    message = $"Investigation with ID {id} was not found, or it is already active."
+                });
+            }
+
             bool restored = await _investigationService
                 .RestoreAsync(id);
 
@@ -722,20 +1402,54 @@ namespace PoliceInvestigationMVC.API.Controllers
         }
 
         // GET: api/Investigations/officers
-        // Retrieve active police officers for dropdowns and assignments.
+        // Retrieve officers belonging to the current user's station.
         [HttpGet("officers")]
         public async Task<ActionResult<IEnumerable<PoliceOfficerDto>>> GetPoliceOfficers()
         {
-            var officers = await _investigationService.GetAllPoliceOfficersAsync();
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
 
-            var result = officers.Select(o => new PoliceOfficerDto
+            if (string.IsNullOrWhiteSpace(userId))
             {
-                Id = o.Id,
-                Name = o.Name,
-                ServiceNumber = o.ServiceNumber,
-                Rank = o.Rank,
-                EmploymentStatus = o.EmploymentStatus
-            });
+                return Unauthorized();
+            }
+
+            int? stationId;
+
+            if (User.IsInRole("Administrator"))
+            {
+                stationId = await _context.Users
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.StationId)
+                    .FirstOrDefaultAsync();
+            }
+            else if (User.IsInRole("PoliceOfficer"))
+            {
+                stationId = await _context.PoliceOfficers
+                    .Where(o => o.ApplicationUserId == userId)
+                    .Select(o => (int?)o.StationId)
+                    .FirstOrDefaultAsync();
+            }
+            else
+            {
+                return Forbid();
+            }
+
+            if (!stationId.HasValue)
+            {
+                return Forbid();
+            }
+
+            var result = await _context.PoliceOfficers
+                .Where(o => o.StationId == stationId.Value)
+                .Select(o => new PoliceOfficerDto
+                {
+                    Id = o.Id,
+                    Name = o.Name,
+                    ServiceNumber = o.ServiceNumber,
+                    Rank = o.Rank,
+                    EmploymentStatus = o.EmploymentStatus
+                })
+                .ToListAsync();
 
             return Ok(result);
         }
